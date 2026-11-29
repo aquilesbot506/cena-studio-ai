@@ -248,6 +248,7 @@ if r.status_code != 404:
     client.post(f"/api/auto/{pid3}", headers=HDR, json={"mode": "social", "consent_vision": True, "render": "preview"})
     obj = wait(pid3, 400)
     vis = [s for s in obj["auto_run"]["steps"] if s["agent"] == "vision"][0]
+    check("auto preserva plano anterior no histórico", any((DATA / pid3 / "plan-history").glob("*.json")))
     check("cache do Vision reutilizado", vis["output"]["cache"] > 0 and not any(isinstance(c["messages"][-1]["content"], list) for c in CALLS[before:]), vis)
     # Same pipeline with no AI gateway: everything must fall back locally and still render.
     saved = os.environ.pop("AI_BASE_URL")

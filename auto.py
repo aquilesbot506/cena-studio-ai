@@ -324,6 +324,12 @@ def run_auto(app, root, p, project, media, ctx):
                 effects.append({"kit": fx["kit"], "entry": fx["entry"], "time": round(max(0, t - 0.15), 3), "volume": 0.3})
             t += c["duracao"]
         sound_text = {"effects": effects, "text_enabled": texts > 0, "style": mode["text_style"], "color": color}
+        if project.get("plan"):
+            # Preserve the previous plan and settings; the automatic run never discards a user's edit.
+            history = p / "plan-history"; history.mkdir(exist_ok=True)
+            (history / (uuid.uuid4().hex + ".json")).write_text(json.dumps(
+                {"plan": project["plan"], "look": project.get("look"), "sound_text": project.get("sound_text"),
+                 "overlay": project.get("overlay"), "saved_by": "auto", "at": time.time()}, ensure_ascii=False, indent=2), encoding="utf-8")
         change(p, plan=plan, plan_source=source, look=look, sound_text=sound_text, overlay=overlay,
                storyboard=[], storyboard_id="", preview_available=False, export_available=False, media_info=media)
         tracker.finish("motion", summary=f"{texts} texto(s) animado(s) estilo {mode['text_style']} com fade." if texts else "Sem textos de cena (nenhum texto gerado ou informado).",
