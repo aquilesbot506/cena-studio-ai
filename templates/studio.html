@@ -25,7 +25,7 @@
 <div class="full"><label>Subtítulo padrão</label><input name="subtitle" maxlength="120" placeholder="Produção audiovisual"></div>
 <div class="full"><button type="submit">Salvar identidade</button><p class="message" id="brandMsg"></p></div></div></form><div id="brands"></div></section>
 <section class="panel"><h2>Biblioteca de kits</h2><p class="note">Importe ZIPs de até 100 MB. Kits antigos são arquivados para adaptação; apenas manifestos cena-motion-v1 são aplicados automaticamente. Scripts dos kits nunca são executados.</p><form id="kitForm"><label>Arquivo ZIP</label><input type="file" name="kit" accept=".zip" required><div class="actions"><button type="submit">Importar kit</button></div><p class="message" id="kitMsg"></p></form><div id="kits"></div></section></div>
-</div><footer>CENA Studio AI v0.4.0 · HyperFrames CLI + GSAP · Nenhum kit importado executado automaticamente.</footer></main>
+</div><footer>CENA Studio AI v{{ version }} · HyperFrames CLI + GSAP · Nenhum kit importado executado automaticamente.</footer></main>
 <script>
 const csrf=document.querySelector('meta[name=csrf]').content;
 const $=id=>document.getElementById(id);

@@ -8,7 +8,7 @@
 <section class="panel"><div class="fields"><div><label for="project">Projeto</label><select id="project"></select></div><div><label>Configuração IA</label><div id="ai" class="status">Verificando...</div></div></div><p id="status" class="status" role="status"></p><progress id="progress" value="0" max="100" hidden></progress>
 <div class="actions"><button id="generate">Gerar storyboard</button><button id="save">Salvar revisão</button><button id="reload" class="secondary">Recarregar</button><a id="handoff" class="btn secondary" hidden>Exportar briefing ZIP</a><a href="/" class="btn secondary">Estúdio principal</a></div><p id="message" class="message" role="status"></p></section>
 <section class="panel" id="editor" hidden><h2>Direção criativa</h2><label for="title">Título</label><input id="title" maxlength="120"><p></p><label for="script">Roteiro</label><textarea id="script" maxlength="10000"></textarea><p id="duration" class="small"></p><p class="small">Intenção e texto de cada cena são notas para a edição, não legendas ou efeitos aplicados automaticamente.</p><div class="actions"><button id="add" class="secondary">+ Adicionar corte</button></div><div class="story" id="story"></div></section>
-<footer>CENA Studio AI v0.4.0 · Quadros reais dos cortes · Edição não destrutiva · Pacotes licenciados permanecem locais.</footer></main>
+<footer>CENA Studio AI v{{ version }} · Quadros reais dos cortes · Edição não destrutiva · Pacotes licenciados permanecem locais.</footer></main>
 <script>
 const $=id=>document.getElementById(id),csrf=document.querySelector('meta[name=csrf]').content;
 const el=(tag,text,cls)=>{const e=document.createElement(tag);if(text!==undefined)e.textContent=text;if(cls)e.className=cls;return e};

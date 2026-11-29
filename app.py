@@ -40,6 +40,9 @@ def protect():
     if request.method not in ("GET","HEAD","OPTIONS") and not hmac.compare_digest(request.headers.get("X-Studio-CSRF",""),TOKEN):
         abort(403)
 
+@app.context_processor
+def inject_version(): return {"version":VERSION}
+
 @app.after_request
 def headers(r):
     r.headers["X-Content-Type-Options"]="nosniff"

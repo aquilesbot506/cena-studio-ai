@@ -114,6 +114,21 @@ work = Path(tempfile.mkdtemp(prefix="cena-media-"))
 clips = [work / "a.mp4", work / "b.mov", work / "c-silent.mp4"]
 synth(clips[0], 6, "red"); synth(clips[1], 5, "blue"); synth(clips[2], 4, "green", audio=False)
 
+# Every page renders and its inline JavaScript parses (catches broken <script> blocks).
+import re as _re, shutil as _sh
+_node = _sh.which("node")
+for url in ["/", "/studio", "/creative", "/sound", "/intelligence", "/system"]:
+    page = client.get(url, headers={"Authorization": "Basic " + base64.b64encode(f"admin:{PASSWORD}".encode()).decode()})
+    html_ = page.get_data(as_text=True)
+    ok = page.status_code == 200 and html_.count("<script") == html_.count("</script>")
+    if ok and _node:
+        for body in _re.findall(r"<script[^>]*>(.*?)</script>", html_, _re.S):
+            tf = Path(tempfile.mktemp(suffix=".js")); tf.write_text(body)
+            ok = ok and subprocess.run([_node, "--check", str(tf)], capture_output=True).returncode == 0
+            tf.unlink()
+    print(("PASS " if ok else "FAIL ") + f"página {url} e scripts")
+    if not ok: FAILED.append("página " + url)
+
 r = client.get("/health")
 check("health público", r.status_code == 200 and r.get_json()["status"] == "ok")
 check("auth obrigatória", client.get("/api/projects").status_code == 401)
