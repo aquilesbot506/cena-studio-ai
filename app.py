@@ -1,6 +1,7 @@
 import os, json, uuid, shutil, subprocess, threading, queue, secrets, hmac, time, math, urllib.request
 from pathlib import Path
 from studio import register as register_studio
+from intelligence import register as register_intelligence, ai_settings, chat_json, vision_plan, AIError
 from sound import register as register_sound, mix_effects, scene_text_filter
 from creative import register as register_creative, create_storyboard, ai_config_status
 from flask import Flask, request, jsonify, render_template, send_from_directory, abort, Response
@@ -78,9 +79,7 @@ def probe(path):
     return {"duration":round(dur,3),"width":v["width"],"height":v["height"],"audio":any(s["codec_type"]=="audio" for s in streams)}
 
 def call_ai(project, media):
-    base=os.getenv("AI_BASE_URL","").rstrip("/")
-    model=os.getenv("AI_MODEL","")
-    if not base or not model: raise RuntimeError("Configure AI_BASE_URL e AI_MODEL")
+    model=ai_settings(ROOT)["director"]
     instruction=("Você é diretor audiovisual. Responda somente JSON com roteiro (string), titulo (string), "
                  "e cortes (lista de objetos contendo arquivo, inicio e duracao em segundos). "
                  "Use apenas os IDs de mídia informados. Respeite as durações e o limite total. "
@@ -89,14 +88,7 @@ def call_ai(project, media):
                  "Em cada corte, inclua os campos opcionais intencao e texto (sugestão de texto na tela, não uma legenda transcrita). "
                  "Não invente especificações, ofertas ou provas. Para aftermovies priorize ritmo visual, não corte por silêncio. Português brasileiro.")
     payload={"model":model,"messages":[{"role":"system","content":instruction},{"role":"user","content":json.dumps({"briefing":project["prompt"],"estilo":project["style"],"tema":project["theme"],"duracao":project["duration"],"midia":media},ensure_ascii=False)}],"temperature":0.4}
-    req=urllib.request.Request(base+"/chat/completions",data=json.dumps(payload).encode(),headers={"Content-Type":"application/json","Authorization":"Bearer "+os.getenv("AI_API_KEY","")})
-    with urllib.request.urlopen(req,timeout=90) as res:
-        response=json.loads(res.read(2*1024*1024))
-    content=response["choices"][0]["message"]["content"].strip()
-    fence=chr(96)*3
-    if content.startswith(fence):
-        content=content.split("\n",1)[1].rsplit(fence,1)[0].strip()
-    return json.loads(content)
+    return chat_json(model,payload["messages"])
 
 def local_plan(project, media):
     remaining=project["duration"]; cuts=[]; step=STYLES[project["style"]]
@@ -137,18 +129,21 @@ def process(p, mode):
             except Exception as e: raise RuntimeError("Não foi possível ler "+item["name"]+": "+str(e))
     if not media: raise ValueError("Envie ao menos um vídeo")
     change(p,progress=15)
+    if mode=="vision":
+        vision_plan(ROOT,p,project,media,run,change,validate_plan,local_plan,call_ai)
+        return
     if mode=="plan":
         warning=""
         if project["use_ai"]:
             try:
                 plan=validate_plan(call_ai(project,media),media,project["duration"]); source="IA"
-            except Exception:
+            except Exception as exc:
                 plan=validate_plan(local_plan(project,media),media,project["duration"]); source="local"
-                warning="IA indisponível ou resposta inválida. Plano local aplicado. "+ai_config_status()
+                warning="IA indisponível. Plano local aplicado. "+(str(exc) if isinstance(exc,AIError) else "Resposta ou plano inválido.")
         else:
             plan=validate_plan(local_plan(project,media),media,project["duration"]); source="local"
         change(p,status="planned",progress=100,plan=plan,plan_source=source,warning=warning,
-               media_info=media,storyboard=[],preview_available=False,export_available=False)
+               media_info=media,storyboard=[],storyboard_id="",vision_report=None,preview_available=False,export_available=False)
         return
     plan=validate_plan(project["plan"],media,project["duration"])
     if mode=="storyboard":
@@ -197,7 +192,7 @@ def worker():
         finally: TASKS.task_done()
 
 @app.get("/health")
-def health(): return {"status":"ok","version":"0.3.1"}
+def health(): return {"status":"ok","version":"0.4.0"}
 
 @app.get("/")
 def home(): return render_template("index.html",csrf=TOKEN)
@@ -242,12 +237,14 @@ def create():
 
 @app.post("/api/projects/<pid>/<mode>")
 def submit(pid,mode):
-    if mode not in ("plan","preview","export","storyboard"): abort(404)
+    if mode not in ("plan","preview","export","storyboard","vision"): abort(404)
     p=pid_path(pid)
     with LOCK:
         obj=load(p)
         if obj["status"] in ("queued","analyzing","rendering"): abort(409,"Projeto ocupado")
-        if mode!="plan" and not obj.get("plan"): abort(400,"Gere o roteiro primeiro")
+        if mode not in ("plan","vision") and not obj.get("plan"): abort(400,"Gere o roteiro primeiro")
+        if mode=="vision" and (request.get_json(silent=True) or {}).get("consent") is not True:
+            abort(400,"Autorize o envio de quadros ao provedor de IA")
         change(p,status="queued",progress=0,error="")
         TASKS.put((p,mode))
     return {"status":"queued"},202
@@ -274,6 +271,7 @@ threading.Thread(target=worker,daemon=True,name="render-worker").start()
 register_studio(app, ROOT, LOCK, pid_path, load, change, probe, run, TOKEN)
 register_creative(app, ROOT, LOCK, pid_path, load, change, validate_plan, probe, TOKEN)
 register_sound(app, ROOT, LOCK, pid_path, load, change, TOKEN)
+register_intelligence(app,ROOT,LOCK,pid_path,load,TOKEN)
 
 if __name__=="__main__":
     app.run(host="127.0.0.1",port=8080,threaded=True)

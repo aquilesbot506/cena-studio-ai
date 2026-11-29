@@ -1,4 +1,4 @@
-# CENA Studio AI — v0.3.1
+# CENA Studio AI — v0.4.0
 
 Estúdio audiovisual self-hosted. Primeira versão funcional do fluxo de montagem automática, com dashboard em português, persistência em volume Docker e renderização local com FFmpeg.
 
@@ -59,3 +59,7 @@ Veja [CREATIVE.md](CREATIVE.md). A página /creative permite revisar cortes, ger
 ## Sound & Text Studio
 
 Importe seus ZIPs licenciados em Motion & Brand Studio. Abra /sound para ouvir efeitos WAV, selecionar até 12 eventos com tempo e volume e ativar textos por cena. O FFmpeg mistura os efeitos sobre a trilha e renderiza os textos do Creative Director. Veja SOUND.md. Nenhum recurso do pacote é publicado no GitHub.
+
+## Creative Intelligence
+
+Abra /intelligence para configurar modelos de direção e visão, testar o OmniRoute e gerar um plano a partir de quadros reais. A URL e a chave continuam no .env. O envio de imagens é opcional e exige autorização por tarefa. Veja INTELLIGENCE.md.

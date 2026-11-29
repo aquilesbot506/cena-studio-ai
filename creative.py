@@ -8,6 +8,7 @@ import uuid
 import zipfile
 from pathlib import Path
 from flask import Blueprint, abort, jsonify, render_template, request, send_file, send_from_directory
+from intelligence import ai_settings
 
 BUSY={"queued","analyzing","rendering"}
 
@@ -51,8 +52,8 @@ def register(app, root, lock, pid_path, load, change, validate_plan, probe, csrf
 
     @bp.get("/api/creative/config")
     def config():
-        return jsonify({"configured":bool(os.getenv("AI_BASE_URL") and os.getenv("AI_MODEL")),
-                        "has_key":bool(os.getenv("AI_API_KEY")),"model":os.getenv("AI_MODEL",""),
+        return jsonify({"configured":bool(os.getenv("AI_BASE_URL") and ai_settings(root)["director"]),
+                        "has_key":bool(os.getenv("AI_API_KEY")),"model":ai_settings(root)["director"],
                         "hint":ai_config_status()})
 
     @bp.get("/api/creative/<pid>")

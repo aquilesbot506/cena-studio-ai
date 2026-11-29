@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.4.0
+- Creative Intelligence: seleção persistente dos modelos Director e Vision, listagem e teste de conexão.
+- Análise multimodal de até 24 quadros com consentimento, relatório visual e roteiro baseado nas observações.
+- Fallback explícito para análise por metadados ou plano local, sem fingir análise visual.
+- Compatibilidade com projetos existentes e revisão pelo Creative Director.
+
 ## 0.3.1
 - Sound & Text Studio: biblioteca WAV dos ZIPs locais, audição, eventos temporizados e volume.
 - Renderização real de textos por cena com fade, lower thirds e escolha de cor.
