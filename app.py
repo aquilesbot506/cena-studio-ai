@@ -1,0 +1,262 @@
+import os, json, uuid, shutil, subprocess, threading, queue, secrets, hmac, time, math, urllib.request
+from pathlib import Path
+from flask import Flask, request, jsonify, render_template, send_from_directory, abort, Response
+from werkzeug.utils import secure_filename
+
+app = Flask(__name__)
+ROOT = Path(os.environ.get("DATA_DIR", "./data")).resolve()
+ROOT.mkdir(parents=True, exist_ok=True)
+USER = os.getenv("STUDIO_USER", "admin")
+PASSWORD = os.getenv("STUDIO_PASSWORD", "")
+if len(PASSWORD) < 12:
+    raise RuntimeError("STUDIO_PASSWORD deve ter ao menos 12 caracteres")
+app.config["MAX_CONTENT_LENGTH"] = int(os.getenv("MAX_UPLOAD_GB", "10")) * 1024**3
+THREADS = str(max(1, min(4, int(os.getenv("RENDER_THREADS", "2")))))
+TOKEN = secrets.token_hex(32)
+LOCK = threading.RLock()
+TASKS = queue.Queue()
+VIDEO = {".mp4", ".mov", ".mkv", ".webm", ".m4v"}
+AUDIO = {".mp3", ".wav", ".m4a", ".aac", ".flac", ".ogg"}
+FORMATS = {"9:16":(1080,1920), "16:9":(1920,1080), "1:1":(1080,1080), "4:5":(1080,1350)}
+LOOKS = {"Natural":"eq=contrast=1.02:saturation=1.02", "Dark Premium":"eq=contrast=1.15:brightness=-0.035:saturation=0.85", "Cinematic Contrast":"eq=contrast=1.12:saturation=1.08:gamma=0.98", "Warm Cinema":"colorbalance=rs=.04:bs=-.04,eq=contrast=1.08", "Film Look":"eq=contrast=0.96:saturation=0.8:gamma=1.04", "Preto e branco":"hue=s=0"}
+STYLES = {"Cinematográfico":4, "High Energy":2, "Institucional premium":5, "Equipment Showcase":3, "Behind the Scenes":4, "Comercial Ads":3, "Minimalista Premium":5, "Technology Motion":3}
+
+@app.before_request
+def protect():
+    if request.path == "/health": return
+    a = request.authorization
+    if not a or not hmac.compare_digest(a.username or "", USER) or not hmac.compare_digest(a.password or "", PASSWORD):
+        return Response("Autenticação necessária",401,{"WWW-Authenticate":'Basic realm="CENA Studio AI"'})
+    if request.method not in ("GET","HEAD","OPTIONS") and not hmac.compare_digest(request.headers.get("X-Studio-CSRF",""),TOKEN):
+        abort(403)
+
+@app.after_request
+def headers(r):
+    r.headers["X-Content-Type-Options"]="nosniff"
+    r.headers["X-Frame-Options"]="DENY"
+    r.headers["Referrer-Policy"]="no-referrer"
+    r.headers["Cache-Control"]="no-store"
+    return r
+
+def pid_path(pid):
+    try:
+        if str(uuid.UUID(pid)) != pid: raise ValueError()
+    except (ValueError, AttributeError): abort(404)
+    p = ROOT / pid
+    if not (p / "project.json").is_file(): abort(404)
+    return p
+
+def save(p, obj):
+    with LOCK:
+        tmp = p / "project.tmp"
+        tmp.write_text(json.dumps(obj, ensure_ascii=False, indent=2),encoding="utf-8")
+        tmp.replace(p/"project.json")
+
+def load(p):
+    with LOCK: return json.loads((p/"project.json").read_text(encoding="utf-8"))
+
+def change(p, **kw):
+    with LOCK:
+        obj=load(p); obj.update(kw); save(p,obj); return obj
+
+def run(args, timeout=1800):
+    result=subprocess.run(args,stdout=subprocess.PIPE,stderr=subprocess.PIPE,timeout=timeout,check=False)
+    if result.returncode:
+        raise RuntimeError(result.stderr.decode(errors="replace")[-1600:])
+    return result.stdout
+
+def probe(path):
+    data=json.loads(run(["ffprobe","-v","error","-show_streams","-show_format","-of","json",str(path)],60))
+    streams=data["streams"]
+    v=next((s for s in streams if s["codec_type"]=="video"),None)
+    dur=float(data.get("format",{}).get("duration",0))
+    if not math.isfinite(dur) or dur<=0: raise ValueError("Duração inválida")
+    if not v: raise ValueError("Arquivo sem vídeo")
+    return {"duration":round(dur,3),"width":v["width"],"height":v["height"],"audio":any(s["codec_type"]=="audio" for s in streams)}
+
+def call_ai(project, media):
+    base=os.getenv("AI_BASE_URL","").rstrip("/")
+    model=os.getenv("AI_MODEL","")
+    if not base or not model: raise RuntimeError("Configure AI_BASE_URL e AI_MODEL")
+    instruction=("Você é diretor audiovisual. Responda somente JSON com roteiro (string), titulo (string), "
+                 "e cortes (lista de objetos contendo arquivo, inicio e duracao em segundos). "
+                 "Use apenas os IDs de mídia informados. Respeite as durações e o limite total. "
+                 "Não invente o conteúdo visual dos clipes: você só recebeu metadados. Português brasileiro.")
+    payload={"model":model,"messages":[{"role":"system","content":instruction},{"role":"user","content":json.dumps({"briefing":project["prompt"],"estilo":project["style"],"tema":project["theme"],"duracao":project["duration"],"midia":media},ensure_ascii=False)}],"temperature":0.4}
+    req=urllib.request.Request(base+"/chat/completions",data=json.dumps(payload).encode(),headers={"Content-Type":"application/json","Authorization":"Bearer "+os.getenv("AI_API_KEY","")})
+    with urllib.request.urlopen(req,timeout=90) as res:
+        response=json.loads(res.read(2*1024*1024))
+    content=response["choices"][0]["message"]["content"].strip()
+    fence=chr(96)*3
+    if content.startswith(fence):
+        content=content.split("\n",1)[1].rsplit(fence,1)[0].strip()
+    return json.loads(content)
+
+def local_plan(project, media):
+    remaining=project["duration"]; cuts=[]; step=STYLES[project["style"]]
+    cursors={m["id"]:0.0 for m in media}
+    while remaining>=0.25 and len(cuts)<120:
+        advanced=False
+        for m in media:
+            start=cursors[m["id"]]; dur=min(step,m["duration"]-start,remaining)
+            if dur<0.25: continue
+            cuts.append({"arquivo":m["id"],"inicio":round(start,3),"duracao":round(dur,3)})
+            cursors[m["id"]]+=dur; remaining-=dur; advanced=True
+            if remaining<0.25: break
+        if not advanced: break
+    return {"titulo":project["name"],"roteiro":"Montagem automática: abertura, sequência de clipes alternados e encerramento. "+project["prompt"],"cortes":cuts}
+
+def validate_plan(plan, media, goal):
+    mapping={m["id"]:m for m in media}; cuts=[]; total=0
+    for c in plan.get("cortes",[])[:120]:
+        if not isinstance(c,dict) or c.get("arquivo") not in mapping: continue
+        try: start=float(c["inicio"]); duration=float(c["duracao"])
+        except (ValueError, TypeError, KeyError): continue
+        if not math.isfinite(start) or not math.isfinite(duration) or start<0: continue
+        duration=min(duration,mapping[c["arquivo"]]["duration"]-start,goal-total)
+        if duration<0.25: continue
+        cuts.append({"arquivo":c["arquivo"],"inicio":round(start,3),"duracao":round(duration,3)})
+        total+=duration
+        if total>=goal-0.01: break
+    if not cuts: raise ValueError("Plano sem cortes válidos")
+    return {"titulo":str(plan.get("titulo","CENA"))[:120],"roteiro":str(plan.get("roteiro",""))[:10000],"cortes":cuts,"duracao":round(total,2)}
+
+def process(p, mode):
+    project=change(p,status="analyzing",progress=5,error="")
+    media=[]
+    for item in project["media"]:
+        if item["kind"]=="video":
+            try: media.append({**item,**probe(p/"originals"/item["id"])})
+            except Exception as e: raise RuntimeError("Não foi possível ler "+item["name"]+": "+str(e))
+    if not media: raise ValueError("Envie ao menos um vídeo")
+    change(p,progress=15)
+    if mode=="plan":
+        warning=""
+        if project["use_ai"]:
+            try:
+                plan=validate_plan(call_ai(project,media),media,project["duration"]); source="IA"
+            except Exception:
+                plan=validate_plan(local_plan(project,media),media,project["duration"]); source="local"
+                warning="IA indisponível ou resposta inválida. Plano local aplicado."
+        else:
+            plan=validate_plan(local_plan(project,media),media,project["duration"]); source="local"
+        change(p,status="planned",progress=100,plan=plan,plan_source=source,warning=warning)
+        return
+    plan=validate_plan(project["plan"],media,project["duration"])
+    change(p,status="rendering",progress=20)
+    w,h=FORMATS[project["format"]]
+    if mode=="preview": w,h=w//2,(h//4)*2
+    work=p/("work-"+mode); work.mkdir(exist_ok=True)
+    title=work/"title.txt"; title.write_text(plan["titulo"],encoding="utf-8")
+    mapping={m["id"]:m for m in media}; segments=[]
+    for i,c in enumerate(plan["cortes"]):
+        m=mapping[c["arquivo"]]; dur=c["duracao"]; dest=work/("seg-%03d.mp4"%i)
+        vf=f"scale={w}:{h}:force_original_aspect_ratio=increase,crop={w}:{h},setsar=1,fps=30,"+LOOKS[project["look"]]
+        if i==0 and project["overlay"]:
+            font="/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf"; size=max(18,w//32)
+            vf+=f",drawbox=x=0:y=0:w=iw:h={max(4,h//120)}:color=0xe53945:t=fill:enable='lt(t,2.5)'"
+            vf+=f",drawtext=fontfile={font}:textfile={title}:expansion=none:fontcolor=white:fontsize={size}:x=(w-tw)/2:y=h*0.80:box=1:boxcolor=black@0.5:boxborderw=10:enable='lt(t,2.5)'"
+        args=["ffmpeg","-nostdin","-hide_banner","-loglevel","error","-y","-filter_threads",THREADS,"-ss",str(c["inicio"]),"-threads",THREADS,"-i",str(p/"originals"/m["id"])]
+        if not m["audio"]: args+=["-f","lavfi","-i","anullsrc=channel_layout=stereo:sample_rate=48000"]
+        args+=["-t",str(dur),"-map","0:v:0","-map","0:a:0" if m["audio"] else "1:a:0","-vf",vf,"-af","aresample=48000,apad","-c:v","libx264","-preset","ultrafast" if mode=="preview" else "veryfast","-crf","26" if mode=="preview" else "20","-pix_fmt","yuv420p","-threads",THREADS,"-c:a","aac","-ar","48000","-ac","2",str(dest)]
+        run(args); segments.append(dest)
+        change(p,progress=20+int(65*(i+1)/len(plan["cortes"])))
+    listing=work/"concat.txt"; listing.write_text("\n".join("file '"+s.name+"'" for s in segments),encoding="utf-8")
+    joined=work/"joined.mp4"
+    run(["ffmpeg","-nostdin","-loglevel","error","-y","-f","concat","-safe","1","-i",str(listing),"-c","copy",str(joined)])
+    music=next((m for m in project["media"] if m["kind"]=="audio"),None)
+    output=p/(mode+".mp4"); temp=work/"result.mp4"
+    if music:
+        run(["ffmpeg","-nostdin","-loglevel","error","-y","-i",str(joined),"-stream_loop","-1","-i",str(p/"originals"/music["id"]),"-filter_complex_threads",THREADS,"-filter_complex","[0:a]volume=0.35[a];[1:a]volume=0.7[b];[a][b]amix=inputs=2:duration=first[out]","-map","0:v:0","-map","[out]","-c:v","copy","-c:a","aac","-movflags","+faststart",str(temp)])
+    else:
+        run(["ffmpeg","-nostdin","-loglevel","error","-y","-i",str(joined),"-c","copy","-movflags","+faststart",str(temp)])
+    temp.replace(output)
+    shutil.rmtree(work,ignore_errors=True)
+    change(p,status="ready" if mode=="export" else "preview_ready",progress=100,**{mode+"_available":True})
+
+def worker():
+    while True:
+        p,mode=TASKS.get()
+        try: process(p,mode)
+        except Exception as e:
+            app.logger.exception("Processamento falhou")
+            change(p,status="error",error=str(e)[-1600:])
+        finally: TASKS.task_done()
+
+@app.get("/health")
+def health(): return {"status":"ok","version":"0.1.0"}
+
+@app.get("/")
+def home(): return render_template("index.html",csrf=TOKEN)
+
+@app.get("/api/projects")
+def projects():
+    out=[]
+    for p in ROOT.iterdir():
+        if (p/"project.json").is_file():
+            try: out.append(load(p))
+            except Exception: app.logger.exception("Projeto inválido")
+    return jsonify(sorted(out,key=lambda p:p["created"],reverse=True))
+
+@app.post("/api/projects")
+def create():
+    f=request.form; name=f.get("name","").strip()[:120]
+    if not name: abort(400,"Informe um nome")
+    style=f.get("style","Cinematográfico"); look=f.get("look","Natural"); fmt=f.get("format","9:16")
+    if style not in STYLES or look not in LOOKS or fmt not in FORMATS: abort(400,"Preset inválido")
+    try: dur=int(f.get("duration","30"))
+    except ValueError: abort(400,"Duração inválida")
+    if not 5<=dur<=180: abort(400,"Duração deve ser de 5 a 180 segundos")
+    uploads=request.files.getlist("videos")
+    if not 1<=len(uploads)<=60: abort(400,"Envie entre 1 e 60 vídeos")
+    if any(Path(u.filename or "").suffix.lower() not in VIDEO for u in uploads): abort(400,"Formato de vídeo não suportado")
+    music=request.files.get("music")
+    if music and music.filename:
+        if Path(music.filename).suffix.lower() not in AUDIO: abort(400,"Formato de áudio não suportado")
+        uploads.append(music)
+    pid=str(uuid.uuid4()); p=ROOT/pid; (p/"originals").mkdir(parents=True)
+    media=[]
+    try:
+        for u in uploads:
+            ext=Path(u.filename).suffix.lower(); mid=uuid.uuid4().hex+ext
+            u.save(p/"originals"/mid)
+            media.append({"id":mid,"name":secure_filename(u.filename)[:200],"kind":"video" if ext in VIDEO else "audio"})
+        obj={"id":pid,"name":name,"style":style,"look":look,"format":fmt,"duration":dur,"theme":f.get("theme","")[:200],"prompt":f.get("prompt","")[:6000],"use_ai":f.get("use_ai")=="on","overlay":f.get("overlay")=="on","media":media,"created":time.time(),"status":"uploaded","progress":0,"plan":None,"warning":"","error":""}
+        save(p,obj)
+    except Exception:
+        shutil.rmtree(p,ignore_errors=True); raise
+    return jsonify(obj),201
+
+@app.post("/api/projects/<pid>/<mode>")
+def submit(pid,mode):
+    if mode not in ("plan","preview","export"): abort(404)
+    p=pid_path(pid)
+    with LOCK:
+        obj=load(p)
+        if obj["status"] in ("queued","analyzing","rendering"): abort(409,"Projeto ocupado")
+        if mode!="plan" and not obj.get("plan"): abort(400,"Gere o roteiro primeiro")
+        change(p,status="queued",progress=0,error="")
+        TASKS.put((p,mode))
+    return {"status":"queued"},202
+
+@app.get("/api/projects/<pid>/plan.json")
+def download_plan(pid):
+    obj=load(pid_path(pid))
+    if not obj.get("plan"): abort(404)
+    return Response(json.dumps(obj["plan"],ensure_ascii=False,indent=2),mimetype="application/json",headers={"Content-Disposition":"attachment; filename=plano.json"})
+
+@app.get("/api/projects/<pid>/media/<kind>")
+def media_file(pid,kind):
+    if kind not in ("preview","export"): abort(404)
+    return send_from_directory(pid_path(pid),kind+".mp4",as_attachment=(kind=="export"),conditional=True)
+
+for folder in ROOT.iterdir():
+    if (folder/"project.json").is_file():
+        try:
+            if load(folder)["status"] in ("queued","analyzing","rendering"):
+                change(folder,status="error",error="Processamento interrompido. Execute novamente.")
+        except Exception: app.logger.exception("Falha na recuperação")
+threading.Thread(target=worker,daemon=True,name="render-worker").start()
+
+if __name__=="__main__":
+    app.run(host="127.0.0.1",port=8080,threaded=True)

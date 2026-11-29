@@ -1,0 +1,31 @@
+services:
+  studio:
+    build: .
+    restart: unless-stopped
+    ports:
+      - "${STUDIO_BIND:-127.0.0.1}:${STUDIO_PORT:-13100}:8080"
+    environment:
+      STUDIO_USER: "${STUDIO_USER:-admin}"
+      STUDIO_PASSWORD: "${STUDIO_PASSWORD:?Configure STUDIO_PASSWORD no .env}"
+      DATA_DIR: /data
+      AI_BASE_URL: "${AI_BASE_URL:-}"
+      AI_API_KEY: "${AI_API_KEY:-}"
+      AI_MODEL: "${AI_MODEL:-}"
+      MAX_UPLOAD_GB: "${MAX_UPLOAD_GB:-10}"
+      RENDER_THREADS: "${RENDER_THREADS:-2}"
+    volumes:
+      - studio_data:/data
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    cpus: 2.0
+    mem_limit: 3g
+    security_opt:
+      - no-new-privileges:true
+    cap_drop: [ALL]
+    healthcheck:
+      test: ["CMD","python","-c","import urllib.request; urllib.request.urlopen('http://127.0.0.1:8080/health', timeout=3)"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+volumes:
+  studio_data:
