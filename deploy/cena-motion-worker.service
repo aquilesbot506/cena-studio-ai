@@ -1,4 +1,5 @@
-# systemd *user* unit for the HyperFrames worker. Install (as user cena, not root):
+# systemd *user* unit for the HyperFrames worker. Easiest: bash deploy/install-worker.sh
+# Manual install (as user cena, not root):
 #   mkdir -p ~/.config/systemd/user ~/.config/cena-studio
 #   cp deploy/cena-motion-worker.service ~/.config/systemd/user/
 #   printf 'CENA_STUDIO_WORKER_PASSWORD=...\n' > ~/.config/cena-studio/worker.env && chmod 600 ~/.config/cena-studio/worker.env
@@ -12,8 +13,9 @@ After=network-online.target
 Type=simple
 WorkingDirectory=%h/cena-studio-ai
 EnvironmentFile=%h/.config/cena-studio/worker.env
-Environment=PATH=%h/.local/bin:%h/.local/share/cena-studio-motion/node_modules/.bin:/usr/local/bin:/usr/bin:/bin
-ExecStart=/usr/bin/python3 %h/cena-studio-ai/scripts/motion_worker.py --url http://127.0.0.1:13100
+EnvironmentFile=-%h/.config/cena-studio/worker-path.env
+Environment=HYPERFRAMES_NO_TELEMETRY=1 DO_NOT_TRACK=1
+ExecStart=/usr/bin/python3 %h/cena-studio-ai/scripts/motion_worker.py --url http://127.0.0.1:13100 --cli ${HYPERFRAMES_CLI}
 Restart=on-failure
 RestartSec=15
 Nice=10

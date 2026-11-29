@@ -9,7 +9,7 @@
 <div class="grid" id="grid"></div></main>
 <script>
 const $=id=>document.getElementById(id);
-const gb=b=>b==null?'—':(b/1024**3).toFixed(1)+' GB';
+const gb=b=>b==null?'—':b<1024**3?Math.round(b/1024**2)+' MB':(b/1024**3).toFixed(1)+' GB';
 function el(t,c,x){const e=document.createElement(t);if(c)e.className=c;if(x!==undefined)e.textContent=x;return e}
 function card(title,state,big,rows){const c=el('div','card');c.append(el('h2',null,title));const b=el('div','big');const d=el('span','dot '+state);b.append(d,document.createTextNode(big));c.append(b);for(const [k,v] of rows){const r=el('div','row');r.append(el('span',null,k),el('span',null,String(v)));c.append(r)}return c}
 async function load(probe){$('msg').textContent=probe?'Testando…':'';try{const r=await fetch('/api/system/diagnostics'+(probe?'?probe=1':''));if(!r.ok)throw Error('HTTP '+r.status);const d=await r.json();const g=$('grid');g.replaceChildren();
