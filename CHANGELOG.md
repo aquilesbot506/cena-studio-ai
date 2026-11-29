@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.4.1
+- Diagnóstico do sistema em /system e /api/system/diagnostics: FFmpeg, CPU/AVX, memória e limites do container, disco, fila, projetos, OmniRoute (teste opcional de alcance e latência) e presença do worker HyperFrames. Sem exposição de credenciais.
+- Conexão permanente com o OmniRoute via override opcional compose.omniroute.yaml (rede Docker externa), sem alterar o serviço OmniRoute.
+- Unidade systemd de usuário para o worker HyperFrames (deploy/cena-motion-worker.service) com limites de CPU e memória.
+- Heartbeat do worker; versão centralizada em version.py.
+- Histórico de planos preservado também ao regenerar roteiro pelo painel principal.
+- Teste automatizado ponta a ponta (tests/smoke_test.py) com mídia sintética e gateway falso.
+
 ## 0.4.0
 - Creative Intelligence: seleção persistente dos modelos Director e Vision, listagem e teste de conexão.
 - Análise multimodal de até 24 quadros com consentimento, relatório visual e roteiro baseado nas observações.

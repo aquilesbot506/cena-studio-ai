@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="pt-BR"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="csrf" content="{{ csrf }}"><title>Sistema — CENA Studio AI</title>
+<style>
+:root{color-scheme:dark;--bg:#0d0e10;--panel:#17181c;--line:#2b2d34;--red:#e53945;--muted:#9b9da6;--ok:#4cc38a;--warn:#e6b86b}*{box-sizing:border-box}body{margin:0;background:var(--bg);color:#f5f5f7;font:14px system-ui,sans-serif}aside{position:fixed;inset:0 auto 0 0;width:220px;background:#121316;border-right:1px solid var(--line);padding:28px 18px}.logo{font-size:25px;font-weight:900;letter-spacing:-1.4px;color:var(--red)}.logo span{color:white;font-size:14px;letter-spacing:0}nav{margin-top:34px}nav a{display:block;padding:12px;color:#c0c1c8;text-decoration:none;border-radius:7px}nav a.active{background:#352024;color:white}main{margin-left:220px;padding:34px;max-width:1400px}h1{font-size:28px;margin:0;letter-spacing:-.8px}p{color:var(--muted)}.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(260px,1fr));gap:14px;margin-top:22px}.card{background:var(--panel);border:1px solid var(--line);border-radius:11px;padding:18px}.card h2{font-size:12px;letter-spacing:1.5px;text-transform:uppercase;color:var(--muted);margin:0 0 12px}.big{font-size:24px;font-weight:700}.row{display:flex;justify-content:space-between;gap:10px;padding:5px 0;border-top:1px solid #222329;font-size:13px}.row span:first-child{color:var(--muted)}.dot{display:inline-block;width:9px;height:9px;border-radius:50%;margin-right:7px;background:var(--muted)}.dot.ok{background:var(--ok)}.dot.bad{background:var(--red)}.dot.warn{background:var(--warn)}button{border:0;background:#d52f3b;color:white;font:600 13px system-ui;padding:10px 14px;border-radius:7px;cursor:pointer}.secondary{background:#26282f;border:1px solid #3c3e45}.err{color:#ff8790}@media(max-width:660px){aside{position:static;width:auto}nav{display:flex;overflow:auto}main{margin:0;padding:18px}}
+</style></head><body>
+<aside><div class="logo">CENA <span>STUDIO AI</span></div><nav><a href="/">Estúdio criativo</a><a href="/studio">Motion &amp; Brand Studio</a><a href="/creative">Creative Director</a><a href="/sound">Sound &amp; Text Studio</a><a href="/intelligence">Creative Intelligence</a><a class="active" href="/system">Sistema</a></nav></aside>
+<main><h1>Sistema e diagnóstico</h1><p>Estado real do servidor, fila, disco, OmniRoute e worker HyperFrames. Nenhuma credencial é exibida.</p>
+<div><button id="refresh" class="secondary">Atualizar</button> <button id="probe">Testar OmniRoute</button> <span id="msg"></span></div>
+<div class="grid" id="grid"></div></main>
+<script>
+const $=id=>document.getElementById(id);
+const gb=b=>b==null?'—':(b/1024**3).toFixed(1)+' GB';
+function el(t,c,x){const e=document.createElement(t);if(c)e.className=c;if(x!==undefined)e.textContent=x;return e}
+function card(title,state,big,rows){const c=el('div','card');c.append(el('h2',null,title));const b=el('div','big');const d=el('span','dot '+state);b.append(d,document.createTextNode(big));c.append(b);for(const [k,v] of rows){const r=el('div','row');r.append(el('span',null,k),el('span',null,String(v)));c.append(r)}return c}
+async function load(probe){$('msg').textContent=probe?'Testando…':'';try{const r=await fetch('/api/system/diagnostics'+(probe?'?probe=1':''));if(!r.ok)throw Error('HTTP '+r.status);const d=await r.json();const g=$('grid');g.replaceChildren();
+const freePct=d.disk.free/d.disk.total*100;
+g.append(card('Versão',"ok",'v'+d.version,[['Uptime',Math.round(d.uptime_s/60)+' min']]));
+g.append(card('FFmpeg',d.ffmpeg.ok?'ok':'bad',d.ffmpeg.ok?'Operacional':'Indisponível',[['Versão',d.ffmpeg.version.replace('ffmpeg version ','')],['Threads',d.render.threads],['Fila',d.render.queue]]));
+g.append(card('CPU',d.cpu.avx?'ok':'warn',d.cpu.cores+' núcleos',[['Modelo',d.cpu.model||'—'],['AVX / AVX2',(d.cpu.avx?'sim':'não')+' / '+(d.cpu.avx2?'sim':'não')],['Limite container',d.cpu.cgroup_cpu_limit??'—'],['Load',d.cpu.load.join(' · ')]]));
+g.append(card('Memória','ok',gb(d.memory.container_used)+' em uso',[['Limite container',gb(d.memory.container_limit)],['Host disponível',gb(d.memory.host_available)],['Host total',gb(d.memory.host_total)]]));
+g.append(card('Disco de dados',freePct<10?'bad':freePct<20?'warn':'ok',gb(d.disk.free)+' livres',[['Total',gb(d.disk.total)],['Caminho',d.disk.path]]));
+g.append(card('Projetos','ok',d.projects.total,Object.entries(d.projects.by_status)));
+const ai=d.ai;const aiState=!ai.gateway_configured?'bad':ai.reachable===false?'bad':ai.reachable?'ok':'warn';
+const aiRows=[['Host',ai.host||'—'],['Chave',ai.has_key?'configurada':'ausente'],['Director',ai.models.director||'—'],['Vision',ai.models.vision||'—']];
+if(ai.reachable!==undefined)aiRows.push(['Latência',ai.latency_ms+' ms'],['Modelos',ai.model_count??'—']);if(ai.error)aiRows.push(['Erro',ai.error]);
+g.append(card('OmniRoute',aiState,!ai.gateway_configured?'Não configurado':ai.reachable===undefined?'Configurado':ai.reachable?'Conectado':'Sem conexão',aiRows));
+const w=d.motion_worker;g.append(card('Worker HyperFrames',w.online?'ok':'warn',w.online?'Online':'Offline',[['Último contato',w.last_seen_s==null?'nunca':w.last_seen_s+' s atrás']]));
+$('msg').textContent='';}catch(e){$('msg').className='err';$('msg').textContent='Falha: '+e.message}}
+$('refresh').onclick=()=>load(false);$('probe').onclick=()=>load(true);load(false);
+</script></body></html>

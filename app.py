@@ -4,6 +4,9 @@ from studio import register as register_studio
 from intelligence import register as register_intelligence, ai_settings, chat_json, vision_plan, AIError
 from sound import register as register_sound, mix_effects, scene_text_filter
 from creative import register as register_creative, create_storyboard, ai_config_status
+from intelligence import gateway
+from system import register as register_system
+from version import VERSION
 from flask import Flask, request, jsonify, render_template, send_from_directory, abort, Response
 from werkzeug.utils import secure_filename
 
@@ -17,6 +20,7 @@ if len(PASSWORD) < 12:
 app.config["MAX_CONTENT_LENGTH"] = int(os.getenv("MAX_UPLOAD_GB", "10")) * 1024**3
 THREADS = str(max(1, min(4, int(os.getenv("RENDER_THREADS", "2")))))
 TOKEN = secrets.token_hex(32)
+app.config["CSRF_TOKEN"] = TOKEN
 LOCK = threading.RLock()
 TASKS = queue.Queue()
 VIDEO = {".mp4", ".mov", ".mkv", ".webm", ".m4v"}
@@ -133,6 +137,9 @@ def process(p, mode):
         vision_plan(ROOT,p,project,media,run,change,validate_plan,local_plan,call_ai)
         return
     if mode=="plan":
+        if project.get("plan"):
+            history=p/"plan-history"; history.mkdir(exist_ok=True)
+            (history/(uuid.uuid4().hex+".json")).write_text(json.dumps(project["plan"],ensure_ascii=False,indent=2),encoding="utf-8")
         warning=""
         if project["use_ai"]:
             try:
@@ -192,10 +199,10 @@ def worker():
         finally: TASKS.task_done()
 
 @app.get("/health")
-def health(): return {"status":"ok","version":"0.4.0"}
+def health(): return {"status":"ok","version":VERSION}
 
 @app.get("/")
-def home(): return render_template("index.html",csrf=TOKEN)
+def home(): return render_template("index.html",csrf=TOKEN,version=VERSION)
 
 @app.get("/api/projects")
 def projects():
@@ -272,6 +279,7 @@ register_studio(app, ROOT, LOCK, pid_path, load, change, probe, run, TOKEN)
 register_creative(app, ROOT, LOCK, pid_path, load, change, validate_plan, probe, TOKEN)
 register_sound(app, ROOT, LOCK, pid_path, load, change, TOKEN)
 register_intelligence(app,ROOT,LOCK,pid_path,load,TOKEN)
+register_system(app,ROOT,TASKS,ai_settings,gateway)
 
 if __name__=="__main__":
     app.run(host="127.0.0.1",port=8080,threaded=True)

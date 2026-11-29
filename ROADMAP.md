@@ -1,5 +1,16 @@
 # Roadmap CENA Studio AI
 
+Ordem atual (a partir de 0.4.x):
+- 0.4.1 — Estabilidade, diagnóstico e infraestrutura (implementado; validação no servidor pendente).
+- 0.5.0 — Automatic Creative Editing: agentes Director/Vision/Script/Editor/Colorist/Motion/Sound/Branding/Reviewer, modos Cinematic/Commercial/Social e botão "Criar vídeo automaticamente".
+- 0.6.0 — Reference Studio.
+- 0.7.0 — Professional Timeline.
+- 0.8.0 — VFX Studio (máscaras, tracking).
+- 0.9.0 — Redesign profissional e otimização.
+- 1.0.0 — Primeira versão estável completa.
+
+Histórico do planejamento anterior:
+
 ## 0.1 — Core
 - Dashboard, autenticação de administrador, uploads, armazenamento persistente.
 - Planejamento local ou por API compatível OpenAI.

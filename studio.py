@@ -247,10 +247,12 @@ def register(app, root, lock, pid_path, load, change, probe, run, csrf):
 
     @bp.get("/api/studio/worker")
     def worker_info():
-        return jsonify({"csrf":csrf,"version":"0.2.0"})
+        return jsonify({"csrf":csrf,"version":"0.4.1"})
 
     @bp.post("/api/studio/claim")
     def claim():
+        try: dump(library/"worker-heartbeat.json",{"at":time.time()})
+        except OSError: pass
         with lock:
             candidates=[]
             for p in root.iterdir():

@@ -1,4 +1,4 @@
-# CENA Studio AI — v0.4.0
+# CENA Studio AI — v0.4.1
 
 Estúdio audiovisual self-hosted. Primeira versão funcional do fluxo de montagem automática, com dashboard em português, persistência em volume Docker e renderização local com FFmpeg.
 
@@ -63,3 +63,7 @@ Importe seus ZIPs licenciados em Motion & Brand Studio. Abra /sound para ouvir e
 ## Creative Intelligence
 
 Abra /intelligence para configurar modelos de direção e visão, testar o OmniRoute e gerar um plano a partir de quadros reais. A URL e a chave continuam no .env. O envio de imagens é opcional e exige autorização por tarefa. Veja INTELLIGENCE.md.
+
+## Sistema e operação
+
+A página /system mostra o diagnóstico do servidor. Para tornar permanente a conexão com o OmniRoute, ativar o worker HyperFrames via systemd e rodar os testes automatizados, veja [OPERATIONS.md](OPERATIONS.md).

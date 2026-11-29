@@ -1,0 +1,208 @@
+#!/usr/bin/env python3
+"""End-to-end smoke test for CENA Studio AI.
+
+Runs entirely offline: synthetic videos are generated with FFmpeg (lavfi) and a
+fake OpenAI-compatible gateway stands in for OmniRoute. No real media, no
+credentials and no network access are required.
+
+Usage (from the repository root):
+    python3 tests/smoke_test.py
+Exit code 0 means every check passed.
+"""
+import base64
+import json
+import os
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+
+REPO = Path(__file__).resolve().parents[1]
+DATA = Path(tempfile.mkdtemp(prefix="cena-smoke-"))
+PASSWORD = "smoke-test-password-123"
+
+# ---------------------------------------------------------------- fake gateway
+CALLS = []
+
+class FakeGateway(BaseHTTPRequestHandler):
+    def log_message(self, *a): pass
+
+    def _json(self, obj, code=200):
+        raw = json.dumps(obj).encode()
+        self.send_response(code)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(raw)))
+        self.end_headers()
+        self.wfile.write(raw)
+
+    def do_GET(self):
+        if self.path == "/v1/models":
+            return self._json({"data": [{"id": "fake-director"}, {"id": "fake-vision"}]})
+        self._json({}, 404)
+
+    def do_POST(self):
+        body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+        CALLS.append(body)
+        msgs = body["messages"]
+        last = msgs[-1]["content"]
+        if isinstance(last, list):  # vision batch
+            ids = [c["text"].split()[1] for c in last if c["type"] == "text" and c["text"].startswith("Quadro ")]
+            content = {"quadros": [{"id": i, "descricao": "Palco com estrutura de LED", "nota": 8,
+                                    "enquadramento": "aberto", "luz": "contraste alto", "uso": "abertura"} for i in ids]}
+        elif "status" in last and "ok" in last and len(msgs) == 1:
+            content = {"status": "ok"}
+        else:
+            payload = json.loads(last)
+            media = payload.get("midia", [])
+            if "agentes" in msgs[0]["content"] or payload.get("agente"):
+                content = {"resposta": "ok"}
+            else:
+                content = {"titulo": "Teste IA", "roteiro": "Abertura, meio e fim.",
+                           "cortes": [{"arquivo": m["id"], "inicio": 0.5, "duracao": 2.0,
+                                       "intencao": "mostrar estrutura", "texto": "CENA"} for m in media]}
+        self._json({"choices": [{"message": {"content": json.dumps(content)}}]})
+
+server = ThreadingHTTPServer(("127.0.0.1", 0), FakeGateway)
+threading.Thread(target=server.serve_forever, daemon=True).start()
+
+os.environ.update(DATA_DIR=str(DATA), STUDIO_PASSWORD=PASSWORD, RENDER_THREADS="2",
+                  AI_BASE_URL=f"http://127.0.0.1:{server.server_port}/v1",
+                  AI_MODEL="fake-director", AI_API_KEY="")
+sys.path.insert(0, str(REPO))
+import app as studio  # noqa: E402
+
+client = studio.app.test_client()
+AUTH = {"Authorization": "Basic " + base64.b64encode(f"admin:{PASSWORD}".encode()).decode()}
+HDR = {**AUTH, "X-Studio-CSRF": studio.TOKEN}
+FAILED = []
+
+def check(name, cond, detail=""):
+    print(("PASS " if cond else "FAIL ") + name + ("" if cond else f" — {detail}"))
+    if not cond: FAILED.append(name)
+
+def synth(path, seconds, color, audio=True, size="640x360"):
+    args = ["ffmpeg", "-nostdin", "-v", "error", "-y", "-f", "lavfi", "-i",
+            f"testsrc2=size={size}:rate=30:duration={seconds}"]
+    if audio:
+        args += ["-f", "lavfi", "-i", f"sine=frequency=440:duration={seconds}"]
+    args += ["-vf", f"drawbox=x=0:y=0:w=iw:h=20:color={color}:t=fill", "-c:v", "libx264",
+             "-preset", "ultrafast", "-pix_fmt", "yuv420p"]
+    if audio: args += ["-c:a", "aac", "-shortest"]
+    subprocess.run(args + [str(path)], check=True)
+
+def wait(pid, timeout=240):
+    start = time.time()
+    while time.time() - start < timeout:
+        obj = client.get(f"/api/creative/{pid}", headers=AUTH).get_json()
+        if obj["status"] not in ("queued", "analyzing", "rendering"):
+            return obj
+        time.sleep(0.5)
+    raise TimeoutError(pid)
+
+def probe(path):
+    out = subprocess.run(["ffprobe", "-v", "error", "-show_entries", "format=duration:stream=width,height,codec_name",
+                          "-of", "json", str(path)], capture_output=True, check=True)
+    return json.loads(out.stdout)
+
+# ---------------------------------------------------------------------- tests
+work = Path(tempfile.mkdtemp(prefix="cena-media-"))
+clips = [work / "a.mp4", work / "b.mov", work / "c-silent.mp4"]
+synth(clips[0], 6, "red"); synth(clips[1], 5, "blue"); synth(clips[2], 4, "green", audio=False)
+
+r = client.get("/health")
+check("health público", r.status_code == 200 and r.get_json()["status"] == "ok")
+check("auth obrigatória", client.get("/api/projects").status_code == 401)
+check("CSRF obrigatório", client.post("/api/projects", headers=AUTH).status_code == 403)
+
+def create(name, use_ai=False, fmt="9:16", duration=8):
+    files = {"name": name, "style": "High Energy", "look": "Dark Premium", "format": fmt,
+             "duration": str(duration), "prompt": "Valorizar estrutura de LED", "overlay": "on",
+             "videos": [(c.open("rb"), c.name) for c in clips]}
+    if use_ai: files["use_ai"] = "on"
+    r = client.post("/api/projects", headers=HDR, data=files, content_type="multipart/form-data")
+    for _, (f, _n) in enumerate(files["videos"]): f.close()
+    return r
+
+r = create("Local")
+check("criar projeto", r.status_code == 201, r.data[:200])
+pid = r.get_json()["id"]
+
+check("preview sem plano bloqueado", client.post(f"/api/projects/{pid}/preview", headers=HDR).status_code == 400)
+client.post(f"/api/projects/{pid}/plan", headers=HDR)
+obj = wait(pid)
+check("plano local", obj["status"] == "planned" and obj["plan_source"] == "local", obj.get("error"))
+check("duração do plano", abs(obj["plan"]["duracao"] - 8) < 0.05, obj["plan"]["duracao"])
+
+client.post(f"/api/projects/{pid}/storyboard", headers=HDR)
+obj = wait(pid)
+check("storyboard", obj["status"] == "planned" and obj["storyboard"] and all(x["frame"] for x in obj["storyboard"]), obj.get("error"))
+
+client.post(f"/api/projects/{pid}/preview", headers=HDR)
+obj = wait(pid)
+check("prévia", obj["status"] == "preview_ready", obj.get("error"))
+info = probe(DATA / pid / "preview.mp4")
+v = [s for s in info["streams"] if s["codec_name"] == "h264"][0]
+check("prévia 540x960", (v["width"], v["height"]) == (540, 960), v)
+
+client.post(f"/api/projects/{pid}/export", headers=HDR)
+obj = wait(pid)
+check("exportação", obj["status"] == "ready", obj.get("error"))
+info = probe(DATA / pid / "export.mp4")
+v = [s for s in info["streams"] if s["codec_name"] == "h264"][0]
+check("export 1080x1920", (v["width"], v["height"]) == (1080, 1920), v)
+check("export com áudio", any(s["codec_name"] == "aac" for s in info["streams"]))
+check("export duração", abs(float(info["format"]["duration"]) - 8) < 0.6, info["format"]["duration"])
+check("download export", client.get(f"/api/projects/{pid}/media/export", headers=AUTH).status_code == 200)
+check("handoff ZIP", client.get(f"/api/creative/{pid}/handoff", headers=AUTH).status_code == 200)
+
+# AI via fake OmniRoute
+r = create("IA", use_ai=True, fmt="16:9")
+pid2 = r.get_json()["id"]
+client.post(f"/api/projects/{pid2}/plan", headers=HDR)
+obj = wait(pid2)
+check("plano IA (metadados)", obj["plan_source"] == "IA", obj.get("warning") or obj.get("error"))
+
+r = client.post(f"/api/projects/{pid2}/vision", headers=HDR, json={"consent": False})
+check("visão exige consentimento", r.status_code == 400)
+client.post(f"/api/intelligence/settings", headers=HDR, json={"director": "fake-director", "vision": "fake-vision"})
+client.post(f"/api/projects/{pid2}/vision", headers=HDR, json={"consent": True})
+obj = wait(pid2)
+check("plano IA visual", obj["plan_source"] == "IA visual", obj.get("warning") or obj.get("error"))
+check("relatório visual", obj["vision_report"]["observed"] > 0)
+check("teste de conexão", client.post("/api/intelligence/test", headers=HDR, json={"role": "vision"}).get_json()["ok"])
+check("lista de modelos", "fake-vision" in client.get("/api/intelligence/models", headers=AUTH).get_json()["models"])
+
+# Diagnostics (v0.4.1+)
+r = client.get("/api/system/diagnostics", headers=AUTH)
+if r.status_code != 404:
+    d = r.get_json()
+    check("diagnóstico", r.status_code == 200 and d["ffmpeg"]["ok"] and "disk" in d, d)
+    check("diagnóstico sem segredos", PASSWORD not in r.get_data(as_text=True))
+
+# Automatic Creative Editing (v0.5.0+)
+r = client.get("/api/auto/modes", headers=AUTH)
+if r.status_code != 404:
+    modes = r.get_json()
+    check("modos de produção", {"cinematic", "commercial", "social"} <= set(modes["modes"]))
+    r = create("Auto", fmt="9:16", duration=10)
+    pid3 = r.get_json()["id"]
+    r = client.post(f"/api/auto/{pid3}", headers=HDR,
+                    json={"mode": "social", "consent_vision": True, "brand": "", "render": "preview"})
+    check("auto iniciado", r.status_code == 202, r.data[:300])
+    obj = wait(pid3, 400)
+    run_ = obj.get("auto_run", {})
+    check("auto concluído", obj["status"] == "preview_ready" and run_.get("status") == "done",
+          json.dumps(run_, ensure_ascii=False)[:600] + " " + str(obj.get("error")))
+    steps = {s["agent"]: s["status"] for s in run_.get("steps", [])}
+    check("auto etapas registradas", steps and all(v in ("done", "skipped", "fallback") for v in steps.values()), steps)
+    check("auto prévia existe", (DATA / pid3 / "preview.mp4").is_file())
+    r = client.post(f"/api/auto/{pid3}", headers=HDR, json={"mode": "invalido"})
+    check("auto modo inválido", r.status_code == 400)
+
+server.shutdown()
+print()
+print(f"{'OK' if not FAILED else 'FALHAS: ' + ', '.join(FAILED)}  ·  dados em {DATA}")
+sys.exit(1 if FAILED else 0)

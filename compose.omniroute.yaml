@@ -1,0 +1,16 @@
+# Optional override: joins the studio container to the Docker network where the
+# OmniRoute container lives, so AI_BASE_URL=http://omniroute:20128/v1 survives
+# any recreation of either container. Does not modify OmniRoute itself.
+#
+# Enable it in .env (no need to pass -f every time):
+#   COMPOSE_FILE=compose.yaml:compose.omniroute.yaml
+#   OMNIROUTE_NETWORK=<network name>   # see: docker inspect omniroute --format '{{json .NetworkSettings.Networks}}'
+services:
+  studio:
+    networks:
+      - default
+      - omniroute
+networks:
+  omniroute:
+    external: true
+    name: ${OMNIROUTE_NETWORK:?Defina OMNIROUTE_NETWORK no .env}

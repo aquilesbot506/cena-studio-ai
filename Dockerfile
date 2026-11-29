@@ -3,7 +3,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends ffmpeg fonts-de
 WORKDIR /app
 COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
-COPY app.py studio.py creative.py sound.py intelligence.py ./
+COPY *.py ./
 COPY templates ./templates
 RUN mkdir -p /data && chown studio:studio /data
 USER studio

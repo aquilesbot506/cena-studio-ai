@@ -1,0 +1,24 @@
+# systemd *user* unit for the HyperFrames worker. Install (as user cena, not root):
+#   mkdir -p ~/.config/systemd/user ~/.config/cena-studio
+#   cp deploy/cena-motion-worker.service ~/.config/systemd/user/
+#   printf 'CENA_STUDIO_WORKER_PASSWORD=...\n' > ~/.config/cena-studio/worker.env && chmod 600 ~/.config/cena-studio/worker.env
+#   systemctl --user daemon-reload && systemctl --user enable --now cena-motion-worker
+#   loginctl enable-linger cena   # keeps it running without an open session
+[Unit]
+Description=CENA Studio AI — HyperFrames motion worker
+After=network-online.target
+
+[Service]
+Type=simple
+WorkingDirectory=%h/cena-studio-ai
+EnvironmentFile=%h/.config/cena-studio/worker.env
+Environment=PATH=%h/.local/bin:%h/.local/share/cena-studio-motion/node_modules/.bin:/usr/local/bin:/usr/bin:/bin
+ExecStart=/usr/bin/python3 %h/cena-studio-ai/scripts/motion_worker.py --url http://127.0.0.1:13100
+Restart=on-failure
+RestartSec=15
+Nice=10
+CPUQuota=150%
+MemoryMax=4G
+
+[Install]
+WantedBy=default.target
