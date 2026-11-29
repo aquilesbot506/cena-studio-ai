@@ -7,6 +7,7 @@ from creative import register as register_creative, create_storyboard, ai_config
 from intelligence import gateway
 from system import register as register_system
 from version import VERSION
+from gate import FFMPEG_BUSY, wait_for_motion
 from auto import register as register_auto, run_auto
 from flask import Flask, request, jsonify, render_template, send_from_directory, abort, Response
 from werkzeug.utils import secure_filename
@@ -199,11 +200,16 @@ def process(p, mode, finalize=True):
 def worker():
     while True:
         p,mode=TASKS.get()
-        try: process(p,mode)
+        try:
+            if wait_for_motion(ROOT, lambda: change(p,status="queued",error="",warning="Aguardando o worker HyperFrames liberar o processador.")):
+                change(p,warning="")
+            FFMPEG_BUSY.set()
+            process(p,mode)
         except Exception as e:
             app.logger.exception("Processamento falhou")
             change(p,status="error",error=str(e)[-1600:])
-        finally: TASKS.task_done()
+        finally:
+            FFMPEG_BUSY.clear(); TASKS.task_done()
 
 @app.get("/health")
 def health(): return {"status":"ok","version":VERSION}
@@ -283,6 +289,7 @@ for folder in ROOT.iterdir():
 threading.Thread(target=worker,daemon=True,name="render-worker").start()
 
 register_studio(app, ROOT, LOCK, pid_path, load, change, probe, run, TOKEN)
+app.extensions["cena_ffmpeg_queue"]=TASKS.qsize
 register_creative(app, ROOT, LOCK, pid_path, load, change, validate_plan, probe, TOKEN)
 register_sound(app, ROOT, LOCK, pid_path, load, change, TOKEN)
 register_intelligence(app,ROOT,LOCK,pid_path,load,TOKEN)

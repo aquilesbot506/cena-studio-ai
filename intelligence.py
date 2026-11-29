@@ -199,4 +199,23 @@ def register(app,root,lock,pid_path,load,csrf):
             if answer.get("status")!="ok": raise AIError("Resposta de teste inesperada.")
             return jsonify({"ok":True,"model":model,"message":"Resposta JSON válida. Teste textual; não verifica suporte a imagens."})
         except AIError as e: return jsonify({"ok":False,"error":str(e)}),502
+    @bp.post("/api/intelligence/test-vision")
+    def test_vision():
+        """Real multimodal check: a synthetic image with known content (red left half, blue right half)."""
+        import subprocess
+        model=ai_settings(root)["vision"]
+        try:
+            img=subprocess.run(["ffmpeg","-nostdin","-v","error","-f","lavfi","-i","color=c=blue:s=256x256:d=1",
+                "-vf","drawbox=x=0:y=0:w=128:h=256:color=red:t=fill","-frames:v","1","-c:v","mjpeg","-f","image2pipe","pipe:1"],
+                capture_output=True,timeout=20,check=True).stdout
+        except Exception: return jsonify({"ok":False,"error":"FFmpeg não gerou a imagem de teste."}),500
+        content=[{"type":"text","text":"Olhe a imagem. Ela tem duas metades de cores sólidas. Responda somente JSON {\"esquerda\":\"cor\",\"direita\":\"cor\"} com o nome da cor em português."},
+                 {"type":"image_url","image_url":{"url":"data:image/jpeg;base64,"+base64.b64encode(img).decode()}}]
+        try:
+            ans=chat_json(model,[{"role":"user","content":content}])
+        except AIError as e: return jsonify({"ok":False,"model":model,"error":str(e)}),502
+        left=str(ans.get("esquerda","")).lower(); right=str(ans.get("direita","")).lower()
+        ok=("vermelh" in left or "red" in left) and ("azul" in right or "blue" in right)
+        return jsonify({"ok":ok,"model":model,"answer":{"esquerda":left[:40],"direita":right[:40]},
+                        "message":"Modelo interpretou a imagem corretamente." if ok else "O modelo respondeu, mas não identificou o conteúdo da imagem: não use para Vision."}),(200 if ok else 422)
     app.register_blueprint(bp)

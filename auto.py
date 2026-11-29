@@ -91,14 +91,20 @@ class Run:
 
 
 def frame_metrics(run, path, t):
-    """Mean luminance and contrast (std) of one downscaled grey frame, 0-255."""
+    """Measured luminance mean, contrast (std) and mean saturation (0-100) of one downscaled frame."""
     raw = run(["ffmpeg", "-nostdin", "-v", "error", "-threads", "1", "-ss", str(t), "-i", str(path), "-frames:v", "1",
-               "-vf", "scale=64:36,format=gray", "-f", "rawvideo", "pipe:1"], 30)
-    if len(raw) < 64 * 36: raise ValueError("quadro incompleto")
-    vals = raw[:64 * 36]
-    mean = sum(vals) / len(vals)
-    std = math.sqrt(sum((v - mean) ** 2 for v in vals) / len(vals))
-    return round(mean, 1), round(std, 1)
+               "-vf", "scale=64:36", "-pix_fmt", "rgb24", "-f", "rawvideo", "pipe:1"], 30)
+    n = 64 * 36
+    if len(raw) < n * 3: raise ValueError("quadro incompleto")
+    lum, sat = [], 0.0
+    for i in range(0, n * 3, 3):
+        r, g, b = raw[i], raw[i + 1], raw[i + 2]
+        lum.append(0.299 * r + 0.587 * g + 0.114 * b)
+        hi, lo = max(r, g, b), min(r, g, b)
+        sat += (hi - lo) / hi if hi else 0
+    mean = sum(lum) / n
+    std = math.sqrt(sum((v - mean) ** 2 for v in lum) / n)
+    return round(mean, 1), round(std, 1), round(100 * sat / n, 1)
 
 
 def ai_available(model):
@@ -161,14 +167,28 @@ def run_auto(app, root, p, project, media, ctx):
         metrics = {}
         for s in wanted:
             try:
-                b, c = frame_metrics(run, p / "originals" / s["arquivo"], s["tempo"])
-                metrics[s["id"]] = {**s, "brilho": b, "contraste": c}
+                b, c, sat = frame_metrics(run, p / "originals" / s["arquivo"], s["tempo"])
+                metrics[s["id"]] = {**s, "brilho": b, "contraste": c, "saturacao": sat}
             except Exception: pass
         observations, vision_warn = [], []
+        cache_file = p / "vision-cache.json"
+        try: cache = json.loads(cache_file.read_text(encoding="utf-8"))
+        except (OSError, ValueError): cache = {}
+        key = lambda s: f'{models["vision"]}|{s["arquivo"]}|{s["tempo"]}'
+        cached_hits = 0
         if opts.get("consent_vision") and ai_available(models["vision"]):
+            for s in list(wanted):
+                hit = cache.get(key(s))
+                if hit:
+                    observations.append({**hit, "id": s["id"], **{k: metrics.get(s["id"], {}).get(k) for k in ("brilho", "contraste", "saturacao")}})
+                    cached_hits += 1
+            pending = [s for s in wanted if key(s) not in cache]
+        else:
+            pending = []
+        if pending:
             import base64
             frames = []
-            for s in wanted:
+            for s in pending:
                 try:
                     raw = run(["ffmpeg", "-nostdin", "-v", "error", "-threads", "1", "-ss", str(s["tempo"]), "-i",
                                str(p / "originals" / s["arquivo"]), "-frames:v", "1",
@@ -188,18 +208,23 @@ def run_auto(app, root, p, project, media, ctx):
                     for item in rows if isinstance(rows, list) else []:
                         row = clean_observation(item, expected)
                         if row:
-                            row.update({k: metrics.get(row["id"], {}).get(k) for k in ("brilho", "contraste")})
+                            row.update({k: metrics.get(row["id"], {}).get(k) for k in ("brilho", "contraste", "saturacao")})
                             observations.append(row)
+                            cache[key(row)] = {k: v for k, v in row.items() if k not in ("id", "brilho", "contraste", "saturacao")}
                 except AIError as e:
                     vision_warn.append(str(e)); break
-        report = {"amostras": len(wanted), "medidas": len(metrics), "observadas_ia": len(observations),
+        if pending:
+            try:
+                tmp = cache_file.with_suffix(".tmp"); tmp.write_text(json.dumps(cache, ensure_ascii=False), encoding="utf-8"); tmp.replace(cache_file)
+            except OSError: pass
+        report = {"amostras": len(wanted), "medidas": len(metrics), "observadas_ia": len(observations), "cache": cached_hits,
                   "modelo": models["vision"] if observations else "", "avisos": vision_warn}
         if observations:
-            tracker.finish("vision", summary=f"{len(observations)} quadro(s) descritos por IA; {len(metrics)} com métricas de brilho/contraste.", output=report)
+            tracker.finish("vision", summary=f"{len(observations)} quadro(s) descritos por IA" + (f" ({cached_hits} do cache)" if cached_hits else "") + f"; {len(metrics)} com brilho, contraste e saturação medidos.", output=report)
         else:
             why = ("sem consentimento para envio de quadros" if not opts.get("consent_vision")
                    else "modelo Vision não configurado" if not ai_available(models["vision"]) else "; ".join(vision_warn) or "sem retorno")
-            tracker.finish("vision", "fallback", f"Somente métricas técnicas de {len(metrics)} quadro(s) ({why}). Sem reconhecimento visual.", report)
+            tracker.finish("vision", "fallback", f"Somente métricas técnicas (brilho, contraste, saturação) de {len(metrics)} quadro(s) ({why}). Sem reconhecimento visual.", report)
 
         # ---- Script + Editor
         tracker.start("script")
@@ -254,10 +279,16 @@ def run_auto(app, root, p, project, media, ctx):
         look, reason = mode["look"], "padrão do modo"
         if vals:
             b = sum(m["brilho"] for m in vals) / len(vals); c = sum(m["contraste"] for m in vals) / len(vals)
-            if b < 60: look, reason = "Cinematic Contrast", f"material escuro (brilho médio {b:.0f}); evita escurecer mais"
-            elif b > 165: look, reason = "Dark Premium", f"material claro (brilho médio {b:.0f}); reduz exposição"
-            elif c < 35 and mode is not MODES["commercial"]: look, reason = "Cinematic Contrast", f"baixo contraste ({c:.0f})"
-            else: reason = f"brilho {b:.0f}, contraste {c:.0f}: mantido o padrão do modo"
+            sat = sum(m.get("saturacao") or 0 for m in vals) / len(vals)
+            spread = max(m["brilho"] for m in vals) - min(m["brilho"] for m in vals)
+            stats = f"brilho {b:.0f}, contraste {c:.0f}, saturação {sat:.0f}%, variação entre cenas {spread:.0f}"
+            if b < 60: look, reason = "Cinematic Contrast", f"material escuro ({stats}); evita escurecer mais"
+            elif b > 165: look, reason = "Dark Premium", f"material claro ({stats}); reduz exposição"
+            elif sat > 55: look, reason = "Film Look", f"saturação alta ({stats}); suaviza cores de LED"
+            elif sat < 18 and mode is not MODES["commercial"]: look, reason = "Warm Cinema", f"cores apagadas ({stats}); aquece a imagem"
+            elif c < 35 and mode is not MODES["commercial"]: look, reason = "Cinematic Contrast", f"baixo contraste ({stats})"
+            else: reason = f"{stats}: mantido o padrão do modo"
+            if spread > 90: reason += "; atenção: grande variação de exposição entre cenas (correção por clipe ainda não implementada)"
         if opts.get("look") in ctx["looks"]: look, reason = opts["look"], "escolhido pelo usuário"
         tracker.finish("colorist", summary=f"{look} — {reason}.", output={"look": look})
 
@@ -322,10 +353,11 @@ def run_auto(app, root, p, project, media, ctx):
                                                              "motion": mode["motion"], "brand": opts.get("brand") or None,
                                                              "_after_render": True})
                 tracker.data["motion_job"] = job["id"]
+                tracker.data["awaiting_motion"] = True
                 tracker.step("motion")["summary"] += " Abertura HyperFrames na fila do worker."
             except Exception as e:
                 tracker.step("motion")["summary"] += f" Abertura HyperFrames não enfileirada: {getattr(e, 'description', str(e))[:160]}"
-        tracker.data.update(status="done", finished=time.time())
+        tracker.data.update(status="awaiting_motion" if tracker.data.get("awaiting_motion") else "done", finished=time.time())
         tracker.save(status="ready" if target == "export" else "preview_ready", progress=100,
                      warning="" if ok else "Revisão automática encontrou problemas; veja o relatório.")
     except Exception as e:

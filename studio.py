@@ -260,6 +260,9 @@ def register(app, root, lock, pid_path, load, change, probe, run, csrf):
     def claim():
         try: dump(library/"worker-heartbeat.json",{"at":time.time()})
         except OSError: pass
+        from gate import FFMPEG_BUSY
+        if FFMPEG_BUSY.is_set() or app.extensions.get("cena_ffmpeg_queue",lambda:0)():
+            return ("",204)  # FFmpeg owns the CPU; the worker retries in a few seconds
         with lock:
             candidates=[]
             for p in root.iterdir():
@@ -317,7 +320,11 @@ def register(app, root, lock, pid_path, load, change, probe, run, csrf):
                     abort(400,"Resultado com duração ou resolução incompatível")
                 temp.replace(folder/"motion.mp4")
                 item.update(status="ready",finished=time.time())
-                change(p,motion_job=item)
+                extra={}
+                auto=load(p).get("auto_run") or {}
+                if auto.get("status")=="awaiting_motion" and auto.get("motion_job")==jid:
+                    auto.update(status="done",awaiting_motion=False,motion_finished=time.time()); extra["auto_run"]=auto
+                change(p,motion_job=item,**extra)
         finally:
             temp.unlink(missing_ok=True)
         return jsonify(item)
@@ -328,7 +335,11 @@ def register(app, root, lock, pid_path, load, change, probe, run, csrf):
         with lock:
             item=job_check(p,jid)
             item.update(status="error",error=str((request.get_json(silent=True) or {}).get("error","Falha do worker"))[-1200:])
-            change(p,motion_job=item)
+            extra={}
+            auto=load(p).get("auto_run") or {}
+            if auto.get("status")=="awaiting_motion" and auto.get("motion_job")==jid:
+                auto.update(status="done",awaiting_motion=False,motion_error=item["error"][:300]); extra["auto_run"]=auto
+            change(p,motion_job=item,**extra)
         return jsonify(item)
 
     @bp.get("/api/studio/jobs/<pid>/<jid>/video")

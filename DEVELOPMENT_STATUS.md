@@ -13,7 +13,7 @@ Atualizado: 2026-11-29 · Responsável nesta sessão: Claude (agente de desenvol
 - 0.5.0: Automatic Creative Editing (auto.py, AUTO.md), modos Cinematic/Commercial/Social, 10 etapas com estado real, Reviewer de QC, UI com botão central e progresso por agente, link Revisar.
 
 ## Testes realizados
-- `python3 tests/smoke_test.py`: 39 verificações, todas OK (FFmpeg 7 no container de desenvolvimento, Python 3.13, gateway falso).
+- `python3 tests/smoke_test.py`: 43 verificações, todas OK (FFmpeg 7 no container de desenvolvimento, Python 3.13, gateway falso).
 - Playwright + Chrome: criação via botão "Criar vídeo automaticamente" com 2 clipes, modo Social, CTA → prévia pronta, 10 etapas exibidas, sem erros de JS; quadros conferidos (título de abertura e CTA na cor da marca).
 - `docker compose config` com o override do OmniRoute: válido.
 
@@ -22,6 +22,9 @@ Atualizado: 2026-11-29 · Responsável nesta sessão: Claude (agente de desenvol
 - Plano local curto em clipes poucos → mesmo preenchimento.
 - Abertura HyperFrames rejeitada por "Aguarde o FFmpeg" durante a criação automática → flag interna `_after_render`.
 - Colisão de argumento `progress` no rastreador de etapas.
+
+## Revisão do ChatGPT (arquiteto) — 2026-11-29
+Aprovou conceitualmente 0.4.1 e 0.5.0 condicionado a testes reais. Aplicado: trava FFmpeg/HyperFrames, cache Vision, saturação no Colorist, teste multimodal real, estado awaiting_motion. Planejado para 0.5.1: fila persistente em SQLite (WAL) com checkpoints e retomada, cancelamento de subprocessos, credencial própria do worker, Reviewer sobre o arquivo final com motion, QC de congelamento e sincronismo A/V. Recomendação: combo dedicado `cena-studio-vision` só com modelos multimodais. Prioridades 0.5.2 sincronização com batidas, 0.5.3 legendas (whisper.cpp sem AVX ou Faster-Whisper existente, benchmark antes).
 
 ## Pendências (bloqueios)
 1. **SSH:** o servidor aceita só senha para `cena@100.76.172.81`. Usuário precisa rodar `ssh-copy-id` a partir do Mac (instrução enviada no chat).

@@ -9,6 +9,7 @@
 - Colorist escolhe look a partir das métricas medidas; Sound escolhe efeitos de transição dos kits licenciados; Branding aplica cor da marca; abertura HyperFrames enfileirada automaticamente quando há marca.
 - Reviewer: controle de qualidade do arquivo renderizado (duração, resolução, áudio, trechos pretos, nível e pico).
 - Título de abertura e chamada final opcionais. Link Revisar abre o projeto no Creative Director.
+- Revisão do arquiteto (ChatGPT) aplicada: trava de renderização compartilhada entre FFmpeg e worker HyperFrames (gate.py); cache das observações do Vision por mídia, tempo e modelo; Colorist considera saturação e variação de exposição entre cenas; teste multimodal real com imagem sintética de conteúdo conhecido (/api/intelligence/test-vision); estado "aguardando abertura HyperFrames" até o worker entregar.
 
 ## 0.4.1
 - Diagnóstico do sistema em /system e /api/system/diagnostics: FFmpeg, CPU/AVX, memória e limites do container, disco, fila, projetos, OmniRoute (teste opcional de alcance e latência) e presença do worker HyperFrames. Sem exposição de credenciais.

@@ -48,7 +48,9 @@ class FakeGateway(BaseHTTPRequestHandler):
         CALLS.append(body)
         msgs = body["messages"]
         last = msgs[-1]["content"]
-        if isinstance(last, list):  # vision batch
+        if isinstance(last, list) and "duas metades" in last[0]["text"]:
+            content = {"esquerda": "vermelho", "direita": "azul"}
+        elif isinstance(last, list):  # vision batch
             ids = [c["text"].split()[1] for c in last if c["type"] == "text" and c["text"].startswith("Quadro ")]
             content = {"quadros": [{"id": i, "descricao": "Palco com estrutura de LED", "nota": 8,
                                     "enquadramento": "aberto", "luz": "contraste alto", "uso": "abertura"} for i in ids]}
@@ -173,6 +175,8 @@ obj = wait(pid2)
 check("plano IA visual", obj["plan_source"] == "IA visual", obj.get("warning") or obj.get("error"))
 check("relatório visual", obj["vision_report"]["observed"] > 0)
 check("teste de conexão", client.post("/api/intelligence/test", headers=HDR, json={"role": "vision"}).get_json()["ok"])
+r = client.post("/api/intelligence/test-vision", headers=HDR)
+check("teste Vision com imagem real", r.status_code == 200 and r.get_json()["ok"], r.data[:200])
 check("lista de modelos", "fake-vision" in client.get("/api/intelligence/models", headers=AUTH).get_json()["models"])
 
 # Diagnostics (v0.4.1+)
@@ -207,7 +211,7 @@ if r.status_code != 404:
     check("auto iniciado", r.status_code == 202, r.data[:300])
     obj = wait(pid3, 400)
     run_ = obj.get("auto_run", {})
-    check("auto concluído", obj["status"] == "preview_ready" and run_.get("status") == "done",
+    check("auto concluído", obj["status"] == "preview_ready" and run_.get("status") == "awaiting_motion",
           json.dumps(run_, ensure_ascii=False)[:600] + " " + str(obj.get("error")))
     steps = {s["agent"]: s["status"] for s in run_.get("steps", [])}
     check("auto etapas registradas", steps and all(v in ("done", "skipped", "fallback") for v in steps.values()), steps)
@@ -216,6 +220,20 @@ if r.status_code != 404:
     check("auto SFX aplicados", steps.get("sound") == "done" and obj["sound_text"]["effects"], steps)
     check("auto cor da marca", obj["sound_text"]["color"] == "#ff2233")
     check("auto abertura HyperFrames na fila", obj.get("motion_job", {}).get("status") == "queued", obj.get("motion_job"))
+    # Render gate: the motion worker gets a job only when FFmpeg is idle.
+    from gate import FFMPEG_BUSY
+    FFMPEG_BUSY.set()
+    check("gate bloqueia worker durante FFmpeg", client.post("/api/studio/claim", headers=HDR).status_code == 204)
+    FFMPEG_BUSY.clear()
+    r = client.post("/api/studio/claim", headers=HDR)
+    check("worker recebe job com FFmpeg livre", r.status_code == 200 and r.get_json()["project"] == pid3, r.status_code)
+    # Re-run with vision: cached observations are reused, nothing re-sent for the same frames.
+    before = len(CALLS)
+    client.post(f"/api/studio/jobs/{pid3}/{r.get_json()['id']}/error", headers=HDR, json={"error": "teste"})
+    client.post(f"/api/auto/{pid3}", headers=HDR, json={"mode": "social", "consent_vision": True, "render": "preview"})
+    obj = wait(pid3, 400)
+    vis = [s for s in obj["auto_run"]["steps"] if s["agent"] == "vision"][0]
+    check("cache do Vision reutilizado", vis["output"]["cache"] > 0 and not any(isinstance(c["messages"][-1]["content"], list) for c in CALLS[before:]), vis)
     # Same pipeline with no AI gateway: everything must fall back locally and still render.
     saved = os.environ.pop("AI_BASE_URL")
     r = create("Auto local", fmt="16:9", duration=9)
