@@ -1,4 +1,4 @@
-# CENA Studio AI — v0.2.0
+# CENA Studio AI — v0.3.0
 
 Estúdio audiovisual self-hosted. Primeira versão funcional do fluxo de montagem automática, com dashboard em português, persistência em volume Docker e renderização local com FFmpeg.
 
@@ -51,3 +51,7 @@ Nenhuma credencial, arquivo de cliente ou kit privado deve ser enviado ao GitHub
 ## Motion Studio
 
 Veja [MOTION.md](MOTION.md) para configurar o worker, cadastrar marcas e importar kits declarativos. A interface está em /studio. O worker não é iniciado automaticamente pelo Docker.
+
+## Creative Director
+
+Veja [CREATIVE.md](CREATIVE.md). A página /creative permite revisar cortes, gerar quadros do storyboard, editar a montagem e exportar um briefing para edição externa. EDIT IA PRO é um pacote licenciado separado, não incluído no repositório.

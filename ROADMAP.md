@@ -26,3 +26,8 @@
 ## 0.6 — Advanced
 - Workers Windows/macOS/Linux, capacidade GPU/CPU, autenticação de workers.
 - VFX, máscaras, tracking, filas duráveis, cancelamento e monitoramento.
+
+## 0.3.0 — Creative Director
+- Storyboard com frames dos cortes e revisão manual com histórico.
+- Handoff de briefing para edição externa (EDIT IA PRO local/licenciado ou outro editor).
+- Próximo: análise multimodal real, transcrição e sincronização por palavra; ainda não implementadas.

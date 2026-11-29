@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.3.0
+- Creative Director: storyboard com quadros reais extraídos dos cortes, ajuste manual de ordem e tempo, intenção e texto sugerido por cena.
+- Exportação de briefing e plano para edição externa; revisões preservadas no volume.
+- Identificação e arquivamento privado de EDIT IA PRO sem executar ou redistribuir seu código.
+- Diagnóstico de configuração de IA sem exibir credenciais.
+
 ## 0.2.0
 - Motion & Brand Studio: marcas, logotipo PNG, cor e subtítulo.
 - Arquivo de kits ZIP e presets declarativos seguros.

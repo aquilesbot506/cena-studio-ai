@@ -184,7 +184,8 @@ def register(app, root, lock, pid_path, load, change, probe, run, csrf):
                                 "motion":motion(manifest.get("motion","minimal")),
                                 "subtitle":str(manifest.get("subtitle",""))[:120]}
                     except ValueError: preset=None
-                meta={"id":kid,"name":str(manifest.get("name") or Path(upload.filename).name)[:100],
+                is_editor=any(i.filename.endswith("/editor-video/SKILL.md") or i.filename=="editor-video/SKILL.md" for i in infos) and any(i.filename.endswith("/editor-video/modelo-projeto/build.py") or i.filename=="editor-video/modelo-projeto/build.py" for i in infos)
+                meta={"id":kid,"package_type":"edit-ia-pro" if is_editor else "design-kit","name":str(manifest.get("name") or Path(upload.filename).name)[:100],
                       "files":len(infos),"entries":[i.filename[:200] for i in infos[:100]],
                       "preset":preset,"created":time.time()}
             dump(folder/"meta.json",meta)

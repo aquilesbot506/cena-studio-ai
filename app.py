@@ -1,6 +1,7 @@
 import os, json, uuid, shutil, subprocess, threading, queue, secrets, hmac, time, math, urllib.request
 from pathlib import Path
 from studio import register as register_studio
+from creative import register as register_creative, create_storyboard, ai_config_status
 from flask import Flask, request, jsonify, render_template, send_from_directory, abort, Response
 from werkzeug.utils import secure_filename
 
@@ -82,7 +83,10 @@ def call_ai(project, media):
     instruction=("Você é diretor audiovisual. Responda somente JSON com roteiro (string), titulo (string), "
                  "e cortes (lista de objetos contendo arquivo, inicio e duracao em segundos). "
                  "Use apenas os IDs de mídia informados. Respeite as durações e o limite total. "
-                 "Não invente o conteúdo visual dos clipes: você só recebeu metadados. Português brasileiro.")
+                 "Não invente o conteúdo visual dos clipes: você só recebeu metadados. "
+                 "Organize a narrativa em abertura, desenvolvimento e encerramento. "
+                 "Em cada corte, inclua os campos opcionais intencao e texto (sugestão de texto na tela, não uma legenda transcrita). "
+                 "Não invente especificações, ofertas ou provas. Para aftermovies priorize ritmo visual, não corte por silêncio. Português brasileiro.")
     payload={"model":model,"messages":[{"role":"system","content":instruction},{"role":"user","content":json.dumps({"briefing":project["prompt"],"estilo":project["style"],"tema":project["theme"],"duracao":project["duration"],"midia":media},ensure_ascii=False)}],"temperature":0.4}
     req=urllib.request.Request(base+"/chat/completions",data=json.dumps(payload).encode(),headers={"Content-Type":"application/json","Authorization":"Bearer "+os.getenv("AI_API_KEY","")})
     with urllib.request.urlopen(req,timeout=90) as res:
@@ -116,7 +120,8 @@ def validate_plan(plan, media, goal):
         if not math.isfinite(start) or not math.isfinite(duration) or start<0: continue
         duration=min(duration,mapping[c["arquivo"]]["duration"]-start,goal-total)
         if duration<0.25: continue
-        cuts.append({"arquivo":c["arquivo"],"inicio":round(start,3),"duracao":round(duration,3)})
+        cuts.append({"arquivo":c["arquivo"],"inicio":round(start,3),"duracao":round(duration,3),
+                     "intencao":str(c.get("intencao",""))[:180],"texto":str(c.get("texto",""))[:120]})
         total+=duration
         if total>=goal-0.01: break
     if not cuts: raise ValueError("Plano sem cortes válidos")
@@ -138,12 +143,16 @@ def process(p, mode):
                 plan=validate_plan(call_ai(project,media),media,project["duration"]); source="IA"
             except Exception:
                 plan=validate_plan(local_plan(project,media),media,project["duration"]); source="local"
-                warning="IA indisponível ou resposta inválida. Plano local aplicado."
+                warning="IA indisponível ou resposta inválida. Plano local aplicado. "+ai_config_status()
         else:
             plan=validate_plan(local_plan(project,media),media,project["duration"]); source="local"
-        change(p,status="planned",progress=100,plan=plan,plan_source=source,warning=warning)
+        change(p,status="planned",progress=100,plan=plan,plan_source=source,warning=warning,
+               media_info=media,storyboard=[],preview_available=False,export_available=False)
         return
     plan=validate_plan(project["plan"],media,project["duration"])
+    if mode=="storyboard":
+        create_storyboard(p,project,plan,run,change)
+        return
     change(p,status="rendering",progress=20)
     w,h=FORMATS[project["format"]]
     if mode=="preview": w,h=w//2,(h//4)*2
@@ -185,7 +194,7 @@ def worker():
         finally: TASKS.task_done()
 
 @app.get("/health")
-def health(): return {"status":"ok","version":"0.2.0"}
+def health(): return {"status":"ok","version":"0.3.0"}
 
 @app.get("/")
 def home(): return render_template("index.html",csrf=TOKEN)
@@ -230,7 +239,7 @@ def create():
 
 @app.post("/api/projects/<pid>/<mode>")
 def submit(pid,mode):
-    if mode not in ("plan","preview","export"): abort(404)
+    if mode not in ("plan","preview","export","storyboard"): abort(404)
     p=pid_path(pid)
     with LOCK:
         obj=load(p)
@@ -260,6 +269,7 @@ for folder in ROOT.iterdir():
 threading.Thread(target=worker,daemon=True,name="render-worker").start()
 
 register_studio(app, ROOT, LOCK, pid_path, load, change, probe, run, TOKEN)
+register_creative(app, ROOT, LOCK, pid_path, load, change, validate_plan, probe, TOKEN)
 
 if __name__=="__main__":
     app.run(host="127.0.0.1",port=8080,threaded=True)
