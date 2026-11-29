@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.3.1
+- Sound & Text Studio: biblioteca WAV dos ZIPs locais, audição, eventos temporizados e volume.
+- Renderização real de textos por cena com fade, lower thirds e escolha de cor.
+- Compatibilidade com pacotes de edição de estrutura plana ou aninhada.
+- Nenhum script, fonte ou modelo comercial redistribuído ou executado.
+
 ## 0.3.0
 - Creative Director: storyboard com quadros reais extraídos dos cortes, ajuste manual de ordem e tempo, intenção e texto sugerido por cena.
 - Exportação de briefing e plano para edição externa; revisões preservadas no volume.

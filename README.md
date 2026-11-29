@@ -1,4 +1,4 @@
-# CENA Studio AI — v0.3.0
+# CENA Studio AI — v0.3.1
 
 Estúdio audiovisual self-hosted. Primeira versão funcional do fluxo de montagem automática, com dashboard em português, persistência em volume Docker e renderização local com FFmpeg.
 
@@ -55,3 +55,7 @@ Veja [MOTION.md](MOTION.md) para configurar o worker, cadastrar marcas e importa
 ## Creative Director
 
 Veja [CREATIVE.md](CREATIVE.md). A página /creative permite revisar cortes, gerar quadros do storyboard, editar a montagem e exportar um briefing para edição externa. EDIT IA PRO é um pacote licenciado separado, não incluído no repositório.
+
+## Sound & Text Studio
+
+Importe seus ZIPs licenciados em Motion & Brand Studio. Abra /sound para ouvir efeitos WAV, selecionar até 12 eventos com tempo e volume e ativar textos por cena. O FFmpeg mistura os efeitos sobre a trilha e renderiza os textos do Creative Director. Veja SOUND.md. Nenhum recurso do pacote é publicado no GitHub.

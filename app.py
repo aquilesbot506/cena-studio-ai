@@ -1,6 +1,7 @@
 import os, json, uuid, shutil, subprocess, threading, queue, secrets, hmac, time, math, urllib.request
 from pathlib import Path
 from studio import register as register_studio
+from sound import register as register_sound, mix_effects, scene_text_filter
 from creative import register as register_creative, create_storyboard, ai_config_status
 from flask import Flask, request, jsonify, render_template, send_from_directory, abort, Response
 from werkzeug.utils import secure_filename
@@ -166,6 +167,7 @@ def process(p, mode):
             font="/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf"; size=max(18,w//32)
             vf+=f",drawbox=x=0:y=0:w=iw:h={max(4,h//120)}:color=0xe53945:t=fill:enable='lt(t,2.5)'"
             vf+=f",drawtext=fontfile={font}:textfile={title}:expansion=none:fontcolor=white:fontsize={size}:x=(w-tw)/2:y=h*0.80:box=1:boxcolor=black@0.5:boxborderw=10:enable='lt(t,2.5)'"
+        vf += scene_text_filter(project,c,i,w,h,work)
         args=["ffmpeg","-nostdin","-hide_banner","-loglevel","error","-y","-filter_threads",THREADS,"-ss",str(c["inicio"]),"-threads",THREADS,"-i",str(p/"originals"/m["id"])]
         if not m["audio"]: args+=["-f","lavfi","-i","anullsrc=channel_layout=stereo:sample_rate=48000"]
         args+=["-t",str(dur),"-map","0:v:0","-map","0:a:0" if m["audio"] else "1:a:0","-vf",vf,"-af","aresample=48000,apad","-c:v","libx264","-preset","ultrafast" if mode=="preview" else "veryfast","-crf","26" if mode=="preview" else "20","-pix_fmt","yuv420p","-threads",THREADS,"-c:a","aac","-ar","48000","-ac","2",str(dest)]
@@ -180,6 +182,7 @@ def process(p, mode):
         run(["ffmpeg","-nostdin","-loglevel","error","-y","-i",str(joined),"-stream_loop","-1","-i",str(p/"originals"/music["id"]),"-filter_complex_threads",THREADS,"-filter_complex","[0:a]volume=0.35[a];[1:a]volume=0.7[b];[a][b]amix=inputs=2:duration=first[out]","-map","0:v:0","-map","[out]","-c:v","copy","-c:a","aac","-movflags","+faststart",str(temp)])
     else:
         run(["ffmpeg","-nostdin","-loglevel","error","-y","-i",str(joined),"-c","copy","-movflags","+faststart",str(temp)])
+    temp=mix_effects(ROOT,project,plan,temp,work,run,THREADS)
     temp.replace(output)
     shutil.rmtree(work,ignore_errors=True)
     change(p,status="ready" if mode=="export" else "preview_ready",progress=100,**{mode+"_available":True})
@@ -194,7 +197,7 @@ def worker():
         finally: TASKS.task_done()
 
 @app.get("/health")
-def health(): return {"status":"ok","version":"0.3.0"}
+def health(): return {"status":"ok","version":"0.3.1"}
 
 @app.get("/")
 def home(): return render_template("index.html",csrf=TOKEN)
@@ -270,6 +273,7 @@ threading.Thread(target=worker,daemon=True,name="render-worker").start()
 
 register_studio(app, ROOT, LOCK, pid_path, load, change, probe, run, TOKEN)
 register_creative(app, ROOT, LOCK, pid_path, load, change, validate_plan, probe, TOKEN)
+register_sound(app, ROOT, LOCK, pid_path, load, change, TOKEN)
 
 if __name__=="__main__":
     app.run(host="127.0.0.1",port=8080,threaded=True)
