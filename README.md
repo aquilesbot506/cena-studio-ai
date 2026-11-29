@@ -1,4 +1,4 @@
-# CENA Studio AI — v0.1.0
+# CENA Studio AI — v0.2.0
 
 Estúdio audiovisual self-hosted. Primeira versão funcional do fluxo de montagem automática, com dashboard em português, persistência em volume Docker e renderização local com FFmpeg.
 
@@ -44,6 +44,10 @@ O volume studio_data preserva os projetos. Faça backup do volume antes de atual
 
 ## Escopo e limites
 
-Esta versão é um MVP, não substitui um editor profissional. HyperFrames, kits ZIP, Brand Studio, análise visual, VFX, tracking, timeline editável e workers remotos estão no ROADMAP, não estão disponíveis ainda. Não inclui o logotipo original da CENA. A instalação Docker e a renderização precisam ser validadas no servidor real antes de uso em produção. Use em ambiente privado e com acesso HTTPS ou túnel SSH.
+Esta versão é um MVP, não substitui um editor profissional. Motion & Brand Studio oferece marcas com PNG, biblioteca ZIP e composições HyperFrames de abertura sobre a montagem FFmpeg. O worker externo é opcional; siga MOTION.md. Kits legados são arquivados, não executados. Análise visual, VFX, tracking e timeline editável continuam no roadmap. Não inclui o logotipo original da CENA. A instalação Docker e a renderização precisam ser validadas no servidor real antes de uso em produção. Use em ambiente privado e com acesso HTTPS ou túnel SSH.
 
 Nenhuma credencial, arquivo de cliente ou kit privado deve ser enviado ao GitHub.
+
+## Motion Studio
+
+Veja [MOTION.md](MOTION.md) para configurar o worker, cadastrar marcas e importar kits declarativos. A interface está em /studio. O worker não é iniciado automaticamente pelo Docker.

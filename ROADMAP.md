@@ -5,21 +5,24 @@
 - Planejamento local ou por API compatível OpenAI.
 - Cortes, presets de cor, título básico, trilha opcional, prévia e MP4.
 
-## 0.2 — Creative AI
+## 0.2 — Motion & Brand Studio (implementado, teste no servidor pendente)
+- Biblioteca de marcas e kits ZIP, composição de abertura, fila e worker CLI.
+
+## 0.3 — Creative AI
 - Metadados e thumbnails, detecção de cenas, visão multimodal opcional com consentimento.
 - Roteiros, storyboard e revisão do plano antes da renderização.
 - Edição de propriedades do projeto e histórico de versões.
 
-## 0.3 — HyperFrames / Brand Studio
+## 0.4 — HyperFrames avançado
 - Validar CLI e versão instalada; criar adaptador de renderização isolado.
 - Importação validada de kits, logos, fontes e LUTs.
 - Composições parametrizadas, motion graphics e transições.
 - Não executar código arbitrário de IA no host.
 
-## 0.4 — Editor
+## 0.5 — Editor
 - Timeline multitrack, áudio, recorte, revisão por prompt, templates de campanha.
 - Exportações múltiplas para redes sociais e posts estáticos.
 
-## 0.5 — Advanced
+## 0.6 — Advanced
 - Workers Windows/macOS/Linux, capacidade GPU/CPU, autenticação de workers.
 - VFX, máscaras, tracking, filas duráveis, cancelamento e monitoramento.

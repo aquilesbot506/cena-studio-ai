@@ -1,0 +1,330 @@
+"""Motion Studio: trusted composition generation and authenticated CLI worker bridge."""
+import html
+import json
+import os
+import re
+import shutil
+import tempfile
+import time
+import uuid
+import zipfile
+from pathlib import Path
+from flask import Blueprint, abort, jsonify, render_template, request, send_file, send_from_directory
+
+MOTIONS = {"minimal": "Minimalista premium", "impact": "High Energy", "tech": "Technology Motion"}
+HEX = re.compile(r"^#[0-9a-fA-F]{6}$")
+BUSY = {"queued", "running"}
+LEASE = 7200
+
+def safe_id(value):
+    return isinstance(value, str) and re.fullmatch(r"[0-9a-f]{32}", value)
+
+def accent(value):
+    if not isinstance(value, str) or not HEX.fullmatch(value):
+        raise ValueError("Cor deve usar formato #RRGGBB")
+    return value.lower()
+
+def motion(value):
+    if value not in MOTIONS:
+        raise ValueError("Estilo de motion inválido")
+    return value
+
+def dump(path, value):
+    tmp = path.with_suffix(".tmp")
+    tmp.write_text(json.dumps(value, ensure_ascii=False, indent=2), encoding="utf-8")
+    tmp.replace(path)
+
+def composition(width, height, duration, title, subtitle, color, style, logo):
+    """Generate only trusted HTML; all supplied text is escaped, and CSS values validated."""
+    color = accent(color)
+    style = motion(style)
+    title, subtitle = html.escape(title), html.escape(subtitle)
+    intro = min(3.5, duration)
+    logo_html = '<img id="brand-logo" src="logo.png" alt="Marca">' if logo else ""
+    # Separate audio track keeps sound even though video is muted.
+    return f"""<!doctype html>
+<html lang="pt-BR"><head><meta charset="utf-8">
+<meta name="viewport" content="width={width}, height={height}">
+<script src="./gsap.min.js"></script>
+<style>
+body{{margin:0;background:#000}}#root{{width:{width}px;height:{height}px;position:relative;overflow:hidden;font-family:Arial,sans-serif;color:white}}
+#footage{{position:absolute;inset:0;width:100%;height:100%;object-fit:cover}}
+#intro{{position:absolute;inset:0;z-index:2;display:flex;align-items:flex-end;padding:{max(24,width//18)}px;box-sizing:border-box;background:linear-gradient(transparent 48%,rgba(0,0,0,.65))}}
+#group{{width:100%;overflow:hidden}}#line{{height:{max(3,width//220)}px;width:24%;background:{color};margin-bottom:{max(12,width//90)}px;transform-origin:left}}
+#title{{font-size:{max(22,width//22)}px;line-height:1.08;overflow-wrap:anywhere;font-weight:700;letter-spacing:-.025em;margin:0;max-width:95%}}
+#subtitle{{font-size:{max(14,width//37)}px;letter-spacing:.08em;text-transform:uppercase;margin:12px 0 0;color:#eee;overflow-wrap:anywhere}}
+#brand-logo{{position:absolute;right:6%;top:6%;max-width:23%;max-height:13%;object-fit:contain}}
+</style></head><body>
+<div id="root" data-composition-id="main" data-start="0" data-duration="{duration}" data-width="{width}" data-height="{height}">
+<video id="footage" src="./footage.mp4" data-start="0" data-duration="{duration}" data-track-index="0" muted playsinline></video>
+<audio id="sound" src="./footage.mp4" data-start="0" data-duration="{duration}" data-track-index="1"></audio>
+<section id="intro" class="clip" data-start="0" data-duration="{intro}" data-track-index="2">
+{logo_html}<div id="group"><div id="line"></div><h1 id="title">{title}</h1><p id="subtitle">{subtitle}</p></div></section>
+</div>
+<script>
+window.__timelines=window.__timelines||{{}};
+const tl=gsap.timeline({{paused:true}});
+const style={json.dumps(style)};
+const speed=style==="impact"?.30:.65;
+tl.fromTo("#line",{{scaleX:0}},{{scaleX:1,duration:speed,ease:"power3.out"}},0);
+tl.fromTo("#title",{{y:style==="tech"?-32:36,opacity:0}},{{y:0,opacity:1,duration:speed,ease:"power3.out"}},.12);
+tl.fromTo("#subtitle",{{opacity:0,y:10}},{{opacity:1,y:0,duration:.35}},.35);
+if(document.querySelector("#brand-logo"))tl.fromTo("#brand-logo",{{opacity:0}},{{opacity:1,duration:.4}},.15);
+tl.to("#intro",{{opacity:0,duration:.35,ease:"power2.in"}},Math.max(.75,{intro}-.4));
+window.__timelines.main=tl;
+</script></body></html>"""
+
+def register(app, root, lock, pid_path, load, change, probe, run, csrf):
+    bp = Blueprint("motion_studio", __name__)
+    library = root / "_studio"
+    brands = library / "brands"
+    kits = library / "kits"
+    for directory in (brands, kits):
+        directory.mkdir(parents=True, exist_ok=True)
+
+    def record(directory, id):
+        if not safe_id(id): abort(404)
+        p = directory / id / "meta.json"
+        if not p.is_file(): abort(404)
+        return json.loads(p.read_text(encoding="utf-8"))
+
+    def records(directory):
+        return sorted([json.loads(p.read_text(encoding="utf-8"))
+                       for p in directory.glob("*/meta.json")],
+                      key=lambda item: item.get("created", 0), reverse=True)
+
+    def job_check(p, jid, allowed=("running",)):
+        item = load(p).get("motion_job", {})
+        if not safe_id(jid) or item.get("id") != jid or item.get("status") not in allowed:
+            abort(409, "Tarefa inválida ou já encerrada")
+        return item
+
+    @bp.get("/studio")
+    def page():
+        return render_template("studio.html", csrf=csrf)
+
+    @bp.get("/api/studio/library")
+    def get_library():
+        return jsonify({"brands": records(brands), "kits": records(kits), "motions": MOTIONS})
+
+    @bp.post("/api/studio/brands")
+    def add_brand():
+        name = request.form.get("name", "").strip()[:100]
+        subtitle = request.form.get("subtitle", "").strip()[:120]
+        if not name: abort(400, "Informe o nome da marca")
+        try: color = accent(request.form.get("accent", "#e53945"))
+        except ValueError as e: abort(400, str(e))
+        bid = uuid.uuid4().hex
+        folder = brands / bid
+        folder.mkdir()
+        logo = request.files.get("logo")
+        try:
+            has_logo = bool(logo and logo.filename)
+            if has_logo:
+                source = folder / "input.png"
+                data = logo.stream.read(5 * 1024 * 1024 + 1)
+                if len(data) > 5 * 1024 * 1024 or data[:8] != b"\x89PNG\r\n\x1a\n" or len(data) < 24:
+                    raise ValueError("Envie um PNG de até 5 MB")
+                w = int.from_bytes(data[16:20], "big")
+                h = int.from_bytes(data[20:24], "big")
+                if not 1 <= w <= 4096 or not 1 <= h <= 4096:
+                    raise ValueError("Logo deve ter até 4096 x 4096 pixels")
+                source.write_bytes(data)
+                run(["ffmpeg","-nostdin","-v","error","-y","-threads","1","-i",str(source),
+                     "-frames:v","1","-c:v","png","-threads","1",str(folder/"logo.png")],30)
+                source.unlink()
+            meta = {"id":bid,"name":name,"subtitle":subtitle,"accent":color,"logo":has_logo,"created":time.time()}
+            dump(folder/"meta.json",meta)
+        except Exception:
+            shutil.rmtree(folder,ignore_errors=True)
+            abort(400,"Logo inválido ou não foi possível processar a marca")
+        return jsonify(meta),201
+
+    @bp.get("/api/studio/brands/<bid>/logo")
+    def brand_logo(bid):
+        if not record(brands,bid)["logo"]: abort(404)
+        return send_from_directory(brands/bid,"logo.png",mimetype="image/png")
+
+    @bp.post("/api/studio/kits")
+    def add_kit():
+        upload = request.files.get("kit")
+        if not upload or not upload.filename or not upload.filename.lower().endswith(".zip"):
+            abort(400,"Envie um arquivo ZIP")
+        kid = uuid.uuid4().hex
+        folder = kits/kid
+        folder.mkdir()
+        path = folder/"kit.zip"
+        try:
+            with path.open("wb") as out:
+                remaining = 100*1024*1024
+                while True:
+                    chunk = upload.stream.read(1024*1024)
+                    if not chunk: break
+                    remaining -= len(chunk)
+                    if remaining < 0: raise ValueError("ZIP acima de 100 MB")
+                    out.write(chunk)
+            with zipfile.ZipFile(path) as z:
+                infos = z.infolist()
+                if len(infos)>2000 or sum(i.file_size for i in infos)>500*1024*1024:
+                    raise ValueError("ZIP excede os limites de arquivos ou tamanho expandido")
+                # Never extract, serve, or execute imported content.
+                manifests = [i for i in infos if i.filename.rstrip("/").split("/")[-1]=="manifest.json"
+                             and i.file_size <= 65536 and not i.is_dir()]
+                manifest = {}
+                if manifests:
+                    try:
+                        with z.open(manifests[0]) as m:
+                            manifest=json.loads(m.read(65537))
+                        if not isinstance(manifest,dict): manifest={}
+                    except (ValueError, RuntimeError, OSError): manifest={}
+                preset = None
+                if manifest.get("schema") == "cena-motion-v1":
+                    try:
+                        preset={"accent":accent(manifest.get("accent","#e53945")),
+                                "motion":motion(manifest.get("motion","minimal")),
+                                "subtitle":str(manifest.get("subtitle",""))[:120]}
+                    except ValueError: preset=None
+                meta={"id":kid,"name":str(manifest.get("name") or Path(upload.filename).name)[:100],
+                      "files":len(infos),"entries":[i.filename[:200] for i in infos[:100]],
+                      "preset":preset,"created":time.time()}
+            dump(folder/"meta.json",meta)
+        except (ValueError, OSError, RuntimeError, zipfile.BadZipFile):
+            shutil.rmtree(folder,ignore_errors=True)
+            abort(400,"ZIP inválido ou acima dos limites")
+        return jsonify(meta),201
+
+    @bp.get("/api/studio/kits/<kid>/download")
+    def kit_download(kid):
+        record(kits,kid)
+        return send_from_directory(kits/kid,"kit.zip",as_attachment=True,download_name="design-kit.zip")
+
+    @bp.post("/api/studio/jobs")
+    def queue_job():
+        data=request.get_json(silent=True) or {}
+        if not isinstance(data,dict): abort(400)
+        p=pid_path(str(data.get("project","")))
+        source=data.get("source","preview")
+        if source not in ("preview","export"): abort(400,"Fonte inválida")
+        with lock:
+            obj=load(p)
+            previous=obj.get("motion_job",{})
+            if previous.get("status")=="queued" or (previous.get("status")=="running" and time.time()-previous.get("claimed",0)<LEASE):
+                abort(409,"Já existe uma tarefa Motion neste projeto")
+            if obj["status"] in ("queued","analyzing","rendering"): abort(409,"Aguarde o FFmpeg")
+            base=p/(source+".mp4")
+            if not obj.get(source+"_available") or not base.is_file():
+                abort(400,"Gere primeiro a prévia ou exportação FFmpeg")
+            title=str(data.get("title") or obj["name"])[:100]
+            subtitle=str(data.get("subtitle") or "")[:120]
+            try:
+                style=motion(data.get("motion","minimal")); color=accent(data.get("accent","#e53945"))
+            except ValueError as e: abort(400,str(e))
+            logo=None
+            if data.get("brand"):
+                brand=record(brands,data["brand"])
+                color=brand["accent"]; subtitle=subtitle or brand["subtitle"]
+                if brand["logo"]: logo=brands/brand["id"]/"logo.png"
+            if data.get("kit"):
+                kit=record(kits,data["kit"])
+                if not kit.get("preset"): abort(400,"Kit arquivado; manifesto não compatível com presets")
+                style=kit["preset"]["motion"]; color=kit["preset"]["accent"]
+                subtitle=subtitle or kit["preset"]["subtitle"]
+            jid=uuid.uuid4().hex; folder=p/"motion"/jid; folder.mkdir(parents=True)
+            try:
+                # Snapshot by hard link: later atomic replacement of the base does not affect this job.
+                os.link(base,folder/"footage.mp4")
+                meta=probe(folder/"footage.mp4")
+                if logo: shutil.copyfile(logo,folder/"logo.png")
+                (folder/"index.html").write_text(composition(meta["width"],meta["height"],meta["duration"],
+                    title,subtitle,color,style,bool(logo)),encoding="utf-8")
+                job={"id":jid,"status":"queued","source":source,"style":style,"title":title,
+                     "width":meta["width"],"height":meta["height"],"duration":meta["duration"],"created":time.time()}
+                change(p,motion_job=job)
+            except Exception:
+                shutil.rmtree(folder,ignore_errors=True); raise
+        return jsonify(job),202
+
+    @bp.get("/api/studio/worker")
+    def worker_info():
+        return jsonify({"csrf":csrf,"version":"0.2.0"})
+
+    @bp.post("/api/studio/claim")
+    def claim():
+        with lock:
+            candidates=[]
+            for p in root.iterdir():
+                if not (p/"project.json").is_file(): continue
+                item=load(p).get("motion_job",{})
+                if item.get("status")=="queued":
+                    candidates.append((item["created"],p,item))
+            if not candidates: return ("",204)
+            _,p,item=min(candidates,key=lambda entry:entry[0])
+            item.update(status="running",claimed=time.time())
+            change(p,motion_job=item)
+            return jsonify({**item,"project":p.name})
+
+    @bp.post("/api/studio/jobs/<pid>/<jid>/cancel")
+    def cancel(pid,jid):
+        p=pid_path(pid)
+        with lock:
+            item=job_check(p,jid,("queued",))
+            item.update(status="cancelled")
+            change(p,motion_job=item)
+        return jsonify(item)
+
+    @bp.get("/api/studio/jobs/<pid>/<jid>/bundle")
+    def bundle(pid,jid):
+        p=pid_path(pid)
+        with lock:
+            job_check(p,jid,("queued","running","ready","error","cancelled"))
+        folder=p/"motion"/jid
+        # Archive contains only app-generated HTML and normalized project media.
+        temp=tempfile.TemporaryFile(mode="w+b")
+        try:
+            with zipfile.ZipFile(temp,"w",compression=zipfile.ZIP_STORED) as z:
+                for name in ("index.html","footage.mp4","logo.png"):
+                    if (folder/name).is_file(): z.write(folder/name,name)
+                z.writestr("README.txt","Copy local gsap.min.js next to index.html (GSAP 3.14.2), then run hyperframes render . --output motion.mp4 --fps 30 --workers 1.\n")
+            temp.seek(0)
+            return send_file(temp,mimetype="application/zip",as_attachment=True,download_name="hyperframes-project.zip")
+        except Exception:
+            temp.close(); raise
+
+    @bp.post("/api/studio/jobs/<pid>/<jid>/result")
+    def result(pid,jid):
+        p=pid_path(pid)
+        with lock: job_check(p,jid)
+        folder=p/"motion"/jid
+        if not request.content_length or request.content_length > 2*1024**3:
+            abort(413,"Resultado acima de 2 GB ou tamanho desconhecido")
+        temp=folder/(uuid.uuid4().hex+".upload")
+        try:
+            with temp.open("wb") as out: shutil.copyfileobj(request.stream,out,length=1024*1024)
+            meta=probe(temp)
+            with lock:
+                item=job_check(p,jid)
+                if abs(meta["duration"]-item["duration"])>1.0 or (meta["width"],meta["height"])!=(item["width"],item["height"]):
+                    abort(400,"Resultado com duração ou resolução incompatível")
+                temp.replace(folder/"motion.mp4")
+                item.update(status="ready",finished=time.time())
+                change(p,motion_job=item)
+        finally:
+            temp.unlink(missing_ok=True)
+        return jsonify(item)
+
+    @bp.post("/api/studio/jobs/<pid>/<jid>/error")
+    def fail(pid,jid):
+        p=pid_path(pid)
+        with lock:
+            item=job_check(p,jid)
+            item.update(status="error",error=str((request.get_json(silent=True) or {}).get("error","Falha do worker"))[-1200:])
+            change(p,motion_job=item)
+        return jsonify(item)
+
+    @bp.get("/api/studio/jobs/<pid>/<jid>/video")
+    def video(pid,jid):
+        p=pid_path(pid)
+        with lock: job_check(p,jid,("ready",))
+        return send_from_directory(p/"motion"/jid,"motion.mp4",conditional=True)
+
+    app.register_blueprint(bp)

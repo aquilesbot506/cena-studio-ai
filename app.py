@@ -1,5 +1,6 @@
 import os, json, uuid, shutil, subprocess, threading, queue, secrets, hmac, time, math, urllib.request
 from pathlib import Path
+from studio import register as register_studio
 from flask import Flask, request, jsonify, render_template, send_from_directory, abort, Response
 from werkzeug.utils import secure_filename
 
@@ -184,7 +185,7 @@ def worker():
         finally: TASKS.task_done()
 
 @app.get("/health")
-def health(): return {"status":"ok","version":"0.1.0"}
+def health(): return {"status":"ok","version":"0.2.0"}
 
 @app.get("/")
 def home(): return render_template("index.html",csrf=TOKEN)
@@ -257,6 +258,8 @@ for folder in ROOT.iterdir():
                 change(folder,status="error",error="Processamento interrompido. Execute novamente.")
         except Exception: app.logger.exception("Falha na recuperação")
 threading.Thread(target=worker,daemon=True,name="render-worker").start()
+
+register_studio(app, ROOT, LOCK, pid_path, load, change, probe, run, TOKEN)
 
 if __name__=="__main__":
     app.run(host="127.0.0.1",port=8080,threaded=True)
