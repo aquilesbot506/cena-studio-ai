@@ -13,7 +13,7 @@ Atualizado: 2026-11-29 · Responsável nesta sessão: Claude (agente de desenvol
 - 0.5.0: Automatic Creative Editing (auto.py, AUTO.md), modos Cinematic/Commercial/Social, 10 etapas com estado real, Reviewer de QC, UI com botão central e progresso por agente, link Revisar.
 
 ## Testes realizados
-- `python3 tests/smoke_test.py`: 45 verificações, todas OK (FFmpeg 7 no container de desenvolvimento, Python 3.13, gateway falso).
+- `python3 tests/smoke_test.py`: 39 verificações, todas OK (FFmpeg 7 no container de desenvolvimento, Python 3.13, gateway falso).
 - Playwright + Chrome: criação via botão "Criar vídeo automaticamente" com 2 clipes, modo Social, CTA → prévia pronta, 10 etapas exibidas, sem erros de JS; quadros conferidos (título de abertura e CTA na cor da marca).
 - `docker compose config` com o override do OmniRoute: válido.
 
@@ -39,4 +39,4 @@ Atualizado: 2026-11-29 · Responsável nesta sessão: Claude (agente de desenvol
 
 ## Commits desta sessão
 - d349aad feat: v0.4.1 diagnostics, permanent OmniRoute network, systemd worker and smoke tests (dev/v0.4.1)
-- (próximo) feat: v0.5.0 automatic creative editing (dev/v0.5.0)
+- adc54d4 feat: v0.5.0 automatic creative editing (dev/v0.5.0)
