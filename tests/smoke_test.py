@@ -187,10 +187,23 @@ r = client.get("/api/auto/modes", headers=AUTH)
 if r.status_code != 404:
     modes = r.get_json()
     check("modos de produção", {"cinematic", "commercial", "social"} <= set(modes["modes"]))
+    # Licensed-style kit with transition SFX (synthetic WAV) for the Sound agent.
+    import io, zipfile
+    wav = work / "whoosh.wav"
+    subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", "anoisesrc=d=0.4:a=0.2", str(wav)], check=True)
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w") as z:
+        z.write(wav, "pack/assets/sfx/whoosh-01.wav")
+    buf.seek(0)
+    r = client.post("/api/studio/kits", headers=HDR, data={"kit": (buf, "sfx.zip")}, content_type="multipart/form-data")
+    check("kit SFX importado", r.status_code == 201, r.data[:200])
+    r = client.post("/api/studio/brands", headers=HDR, data={"name": "CENA", "accent": "#ff2233", "subtitle": "Produções"},
+                    content_type="multipart/form-data")
+    brand = r.get_json()["id"]
     r = create("Auto", fmt="9:16", duration=10)
     pid3 = r.get_json()["id"]
     r = client.post(f"/api/auto/{pid3}", headers=HDR,
-                    json={"mode": "social", "consent_vision": True, "brand": "", "render": "preview"})
+                    json={"mode": "social", "consent_vision": True, "brand": brand, "render": "preview"})
     check("auto iniciado", r.status_code == 202, r.data[:300])
     obj = wait(pid3, 400)
     run_ = obj.get("auto_run", {})
@@ -199,6 +212,23 @@ if r.status_code != 404:
     steps = {s["agent"]: s["status"] for s in run_.get("steps", [])}
     check("auto etapas registradas", steps and all(v in ("done", "skipped", "fallback") for v in steps.values()), steps)
     check("auto prévia existe", (DATA / pid3 / "preview.mp4").is_file())
+    check("auto duração completada", abs(obj["plan"]["duracao"] - 10) < 0.3, obj["plan"]["duracao"])
+    check("auto SFX aplicados", steps.get("sound") == "done" and obj["sound_text"]["effects"], steps)
+    check("auto cor da marca", obj["sound_text"]["color"] == "#ff2233")
+    check("auto abertura HyperFrames na fila", obj.get("motion_job", {}).get("status") == "queued", obj.get("motion_job"))
+    # Same pipeline with no AI gateway: everything must fall back locally and still render.
+    saved = os.environ.pop("AI_BASE_URL")
+    r = create("Auto local", fmt="16:9", duration=9)
+    pid4 = r.get_json()["id"]
+    client.post(f"/api/auto/{pid4}", headers=HDR, json={"mode": "cinematic", "render": "export", "cta": "Fale com a CENA"})
+    obj = wait(pid4, 400)
+    run_ = obj.get("auto_run", {})
+    steps = {s["agent"]: s["status"] for s in run_.get("steps", [])}
+    check("auto local concluído", obj["status"] == "ready" and run_.get("status") == "done", steps)
+    check("auto local sem IA declarado", steps.get("script") == "fallback" and steps.get("vision") == "fallback", steps)
+    check("auto CTA no último corte", obj["plan"]["cortes"][-1]["texto"] == "Fale com a CENA")
+    check("auto export 1920x1080", probe(DATA / pid4 / "export.mp4")["streams"][0]["width"] == 1920)
+    os.environ["AI_BASE_URL"] = saved
     r = client.post(f"/api/auto/{pid3}", headers=HDR, json={"mode": "invalido"})
     check("auto modo inválido", r.status_code == 400)
 

@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.5.0
+- Automatic Creative Editing: botão "Criar vídeo automaticamente" e "Criar automaticamente" por projeto.
+- Pipeline de agentes CENA Director, Vision, Script, Editor, Colorist, Branding, Motion, Sound, Render e Reviewer, com estado, resumo e saída estruturada por etapa, persistidos no projeto.
+- Modos CENA Cinematic, Commercial e Social com ritmo, cor, estilo de texto, densidade de efeitos e motion próprios.
+- Vision mede brilho e contraste reais de cada quadro; descrição por IA apenas com consentimento.
+- Editor local por ranking técnico e preenchimento de duração com trechos não usados; complementa planos curtos da IA.
+- Colorist escolhe look a partir das métricas medidas; Sound escolhe efeitos de transição dos kits licenciados; Branding aplica cor da marca; abertura HyperFrames enfileirada automaticamente quando há marca.
+- Reviewer: controle de qualidade do arquivo renderizado (duração, resolução, áudio, trechos pretos, nível e pico).
+- Título de abertura e chamada final opcionais. Link Revisar abre o projeto no Creative Director.
+
 ## 0.4.1
 - Diagnóstico do sistema em /system e /api/system/diagnostics: FFmpeg, CPU/AVX, memória e limites do container, disco, fila, projetos, OmniRoute (teste opcional de alcance e latência) e presença do worker HyperFrames. Sem exposição de credenciais.
 - Conexão permanente com o OmniRoute via override opcional compose.omniroute.yaml (rede Docker externa), sem alterar o serviço OmniRoute.

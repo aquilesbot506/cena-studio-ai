@@ -203,6 +203,10 @@ def register(app, root, lock, pid_path, load, change, probe, run, csrf):
     def queue_job():
         data=request.get_json(silent=True) or {}
         if not isinstance(data,dict): abort(400)
+        return jsonify(enqueue(data)),202
+
+    def enqueue(data):
+        """Queue a HyperFrames opening job. Used by the route and by the automatic pipeline."""
         p=pid_path(str(data.get("project","")))
         source=data.get("source","preview")
         if source not in ("preview","export"): abort(400,"Fonte inválida")
@@ -211,7 +215,7 @@ def register(app, root, lock, pid_path, load, change, probe, run, csrf):
             previous=obj.get("motion_job",{})
             if previous.get("status")=="queued" or (previous.get("status")=="running" and time.time()-previous.get("claimed",0)<LEASE):
                 abort(409,"Já existe uma tarefa Motion neste projeto")
-            if obj["status"] in ("queued","analyzing","rendering"): abort(409,"Aguarde o FFmpeg")
+            if obj["status"] in ("queued","analyzing","rendering") and not data.get("_after_render"): abort(409,"Aguarde o FFmpeg")
             base=p/(source+".mp4")
             if not obj.get(source+"_available") or not base.is_file():
                 abort(400,"Gere primeiro a prévia ou exportação FFmpeg")
@@ -243,7 +247,10 @@ def register(app, root, lock, pid_path, load, change, probe, run, csrf):
                 change(p,motion_job=job)
             except Exception:
                 shutil.rmtree(folder,ignore_errors=True); raise
-        return jsonify(job),202
+        return job
+
+    app.extensions["cena_motion_enqueue"]=enqueue
+    app.extensions["cena_brand"]=lambda bid: record(brands,bid)
 
     @bp.get("/api/studio/worker")
     def worker_info():

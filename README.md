@@ -1,4 +1,4 @@
-# CENA Studio AI — v0.4.1
+# CENA Studio AI — v0.5.0
 
 Estúdio audiovisual self-hosted. Primeira versão funcional do fluxo de montagem automática, com dashboard em português, persistência em volume Docker e renderização local com FFmpeg.
 
@@ -63,6 +63,10 @@ Importe seus ZIPs licenciados em Motion & Brand Studio. Abra /sound para ouvir e
 ## Creative Intelligence
 
 Abra /intelligence para configurar modelos de direção e visão, testar o OmniRoute e gerar um plano a partir de quadros reais. A URL e a chave continuam no .env. O envio de imagens é opcional e exige autorização por tarefa. Veja INTELLIGENCE.md.
+
+## Criação automática
+
+O botão **Criar vídeo automaticamente** executa os agentes CENA (Director, Vision, Script, Editor, Colorist, Branding, Motion, Sound, Reviewer) nos modos Cinematic, Commercial e Social. Veja [AUTO.md](AUTO.md).
 
 ## Sistema e operação
 

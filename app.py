@@ -7,6 +7,7 @@ from creative import register as register_creative, create_storyboard, ai_config
 from intelligence import gateway
 from system import register as register_system
 from version import VERSION
+from auto import register as register_auto, run_auto
 from flask import Flask, request, jsonify, render_template, send_from_directory, abort, Response
 from werkzeug.utils import secure_filename
 
@@ -124,7 +125,7 @@ def validate_plan(plan, media, goal):
     if not cuts: raise ValueError("Plano sem cortes válidos")
     return {"titulo":str(plan.get("titulo","CENA"))[:120],"roteiro":str(plan.get("roteiro",""))[:10000],"cortes":cuts,"duracao":round(total,2)}
 
-def process(p, mode):
+def process(p, mode, finalize=True):
     project=change(p,status="analyzing",progress=5,error="")
     media=[]
     for item in project["media"]:
@@ -151,6 +152,9 @@ def process(p, mode):
             plan=validate_plan(local_plan(project,media),media,project["duration"]); source="local"
         change(p,status="planned",progress=100,plan=plan,plan_source=source,warning=warning,
                media_info=media,storyboard=[],storyboard_id="",vision_report=None,preview_available=False,export_available=False)
+        return
+    if mode=="auto":
+        run_auto(app,ROOT,p,project,media,ctx=AUTO_CTX)
         return
     plan=validate_plan(project["plan"],media,project["duration"])
     if mode=="storyboard":
@@ -187,7 +191,10 @@ def process(p, mode):
     temp=mix_effects(ROOT,project,plan,temp,work,run,THREADS)
     temp.replace(output)
     shutil.rmtree(work,ignore_errors=True)
-    change(p,status="ready" if mode=="export" else "preview_ready",progress=100,**{mode+"_available":True})
+    if finalize:
+        change(p,status="ready" if mode=="export" else "preview_ready",progress=100,**{mode+"_available":True})
+    else:
+        change(p,progress=95,**{mode+"_available":True})
 
 def worker():
     while True:
@@ -244,7 +251,7 @@ def create():
 
 @app.post("/api/projects/<pid>/<mode>")
 def submit(pid,mode):
-    if mode not in ("plan","preview","export","storyboard","vision"): abort(404)
+    if mode not in ("plan","preview","export","storyboard","vision"): abort(404)  # "auto" uses /api/auto
     p=pid_path(pid)
     with LOCK:
         obj=load(p)
@@ -280,6 +287,8 @@ register_creative(app, ROOT, LOCK, pid_path, load, change, validate_plan, probe,
 register_sound(app, ROOT, LOCK, pid_path, load, change, TOKEN)
 register_intelligence(app,ROOT,LOCK,pid_path,load,TOKEN)
 register_system(app,ROOT,TASKS,ai_settings,gateway)
+AUTO_CTX={"run":run,"change":change,"load":load,"process":process,"validate":validate_plan,"looks":LOOKS,"formats":FORMATS}
+register_auto(app,ROOT,LOCK,pid_path,load,change,TASKS,TOKEN)
 
 if __name__=="__main__":
     app.run(host="127.0.0.1",port=8080,threaded=True)
