@@ -21,6 +21,10 @@ RestartSec=15
 Nice=10
 CPUQuota=150%
 MemoryMax=4G
+UMask=0077
+KillMode=control-group
+TimeoutStopSec=30
+NoNewPrivileges=true
 
 [Install]
 WantedBy=default.target

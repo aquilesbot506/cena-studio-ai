@@ -6,7 +6,7 @@ No painel principal, envie as filmagens, escreva a direção criativa, escolha f
 | Modo | Uso | Ritmo de corte | Cor padrão | Textos |
 |---|---|---|---|---|
 | CENA Cinematic | aftermovies, shows, festivais, estruturas, equipamentos, bastidores, corporativo | 1,6–3,2 s | Cinematic Contrast | mínimos |
-| CENA Commercial | anúncios, vídeos falados, institucional, campanhas | 2,5–4,5 s | Natural | lower third |
+| CENA Commercial | anúncios, institucional, campanhas (montagem visual; falas ainda não interpretadas) | 2,5–4,5 s | Natural | lower third |
 | CENA Social | reels, stories, posts, teasers | 0,9–2,0 s | Cinematic Contrast | impacto, centrais |
 
 ## Agentes (implementados)
@@ -24,6 +24,12 @@ No painel principal, envie as filmagens, escreva a direção criativa, escolha f
 | Reviewer | arquivo renderizado | duração, resolução, áudio, trechos pretos (blackdetect), nível e pico de áudio | — |
 
 Modelos: Director/Script/Editor usam o modelo **Director**; Vision usa o modelo **Vision** (configuráveis em /intelligence, via OmniRoute).
+
+## Privacidade
+Duas autorizações independentes na tela: **IA para roteiro e cortes** (envia briefing, nomes e metadados) e **quadros para o Vision** (envia imagens). Sem elas, tudo roda localmente e nenhuma chamada é feita ao OmniRoute.
+
+## Publicação segura
+O vídeo novo é renderizado como candidato. Só depois da aprovação do Reviewer ele substitui a prévia/exportação anterior. Se reprovado, a versão anterior continua publicada e o candidato fica em "Ver vídeo reprovado".
 
 ## Revisão
 Depois da prévia, use **Revisar** (Creative Director) para mudar cortes, tempos e textos; Sound & Text para ajustar efeitos; depois **Exportar MP4**. O plano anterior fica no histórico.

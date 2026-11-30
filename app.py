@@ -7,7 +7,7 @@ from creative import register as register_creative, create_storyboard, ai_config
 from intelligence import gateway
 from system import register as register_system
 from version import VERSION
-from gate import FFMPEG_BUSY, wait_for_motion
+from gate import acquire_ffmpeg, release_ffmpeg
 from auto import register as register_auto, run_auto
 from flask import Flask, request, jsonify, render_template, send_from_directory, abort, Response
 from werkzeug.utils import secure_filename
@@ -28,7 +28,7 @@ TASKS = queue.Queue()
 VIDEO = {".mp4", ".mov", ".mkv", ".webm", ".m4v"}
 AUDIO = {".mp3", ".wav", ".m4a", ".aac", ".flac", ".ogg"}
 FORMATS = {"9:16":(1080,1920), "16:9":(1920,1080), "1:1":(1080,1080), "4:5":(1080,1350)}
-LOOKS = {"Natural":"eq=contrast=1.02:saturation=1.02", "Dark Premium":"eq=contrast=1.15:brightness=-0.035:saturation=0.85", "Cinematic Contrast":"eq=contrast=1.12:saturation=1.08:gamma=0.98", "Warm Cinema":"colorbalance=rs=.04:bs=-.04,eq=contrast=1.08", "Film Look":"eq=contrast=0.96:saturation=0.8:gamma=1.04", "Preto e branco":"hue=s=0"}
+LOOKS = {"Natural":"eq=contrast=1.02:saturation=1.02", "Dark Premium":"eq=contrast=1.15:brightness=-0.035:saturation=0.85", "Cinematic Contrast":"eq=contrast=1.12:saturation=1.08:gamma=0.98", "Warm Cinema":"colorbalance=rs=.04:bs=-.04,eq=contrast=1.08", "Film Look":"eq=contrast=0.96:saturation=0.8:gamma=1.04", "Preto e branco":"hue=s=0", "Low Light Recovery":"eq=gamma=1.18:contrast=0.98:brightness=0.02:saturation=1.04,unsharp=5:5:0.25"}
 STYLES = {"Cinematográfico":4, "High Energy":2, "Institucional premium":5, "Equipment Showcase":3, "Behind the Scenes":4, "Comercial Ads":3, "Minimalista Premium":5, "Technology Motion":3}
 
 @app.before_request
@@ -129,7 +129,7 @@ def validate_plan(plan, media, goal):
     if not cuts: raise ValueError("Plano sem cortes válidos")
     return {"titulo":str(plan.get("titulo","CENA"))[:120],"roteiro":str(plan.get("roteiro",""))[:10000],"cortes":cuts,"duracao":round(total,2)}
 
-def process(p, mode, finalize=True):
+def process(p, mode, finalize=True, candidate=False):
     project=change(p,status="analyzing",progress=5,error="")
     media=[]
     for item in project["media"]:
@@ -187,7 +187,7 @@ def process(p, mode, finalize=True):
     joined=work/"joined.mp4"
     run(["ffmpeg","-nostdin","-loglevel","error","-y","-f","concat","-safe","1","-i",str(listing),"-c","copy",str(joined)])
     music=next((m for m in project["media"] if m["kind"]=="audio"),None)
-    output=p/(mode+".mp4"); temp=work/"result.mp4"
+    output=p/(mode+("-candidate" if candidate else "")+".mp4"); temp=work/"result.mp4"
     if music:
         run(["ffmpeg","-nostdin","-loglevel","error","-y","-i",str(joined),"-stream_loop","-1","-i",str(p/"originals"/music["id"]),"-filter_complex_threads",THREADS,"-filter_complex","[0:a]volume=0.35[a];[1:a]volume=0.7[b];[a][b]amix=inputs=2:duration=first[out]","-map","0:v:0","-map","[out]","-c:v","copy","-c:a","aac","-movflags","+faststart",str(temp)])
     else:
@@ -197,22 +197,23 @@ def process(p, mode, finalize=True):
     shutil.rmtree(work,ignore_errors=True)
     if finalize:
         change(p,status="ready" if mode=="export" else "preview_ready",progress=100,**{mode+"_available":True})
-    else:
+    elif not candidate:
         change(p,progress=95,**{mode+"_available":True})
+    else:
+        change(p,progress=95)
 
 def worker():
     while True:
         p,mode=TASKS.get()
         try:
-            if wait_for_motion(ROOT, lambda: change(p,status="queued",error="",warning="Aguardando o worker HyperFrames liberar o processador.")):
+            if acquire_ffmpeg(ROOT, lambda: change(p,status="queued",error="",warning="Aguardando o worker HyperFrames liberar o processador.")):
                 change(p,warning="")
-            FFMPEG_BUSY.set()
             process(p,mode)
         except Exception as e:
             app.logger.exception("Processamento falhou")
             change(p,status="error",error=str(e)[-1600:])
         finally:
-            FFMPEG_BUSY.clear(); TASKS.task_done()
+            release_ffmpeg(); TASKS.task_done()
 
 @app.get("/health")
 def health(): return {"status":"ok","version":VERSION}
@@ -280,7 +281,7 @@ def download_plan(pid):
 
 @app.get("/api/projects/<pid>/media/<kind>")
 def media_file(pid,kind):
-    if kind not in ("preview","export"): abort(404)
+    if kind not in ("preview","export","preview-candidate","export-candidate"): abort(404)
     return send_from_directory(pid_path(pid),kind+".mp4",as_attachment=(kind=="export"),conditional=True)
 
 for folder in ROOT.iterdir():

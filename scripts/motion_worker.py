@@ -8,6 +8,7 @@ import os
 import shutil
 import subprocess
 import tempfile
+import threading
 import time
 import urllib.error
 import urllib.parse
@@ -59,11 +60,23 @@ def execute(job):
         shutil.copyfile(args.gsap,folder/"gsap.min.js")
         output=folder/"motion.mp4"
         print("Renderizando:",job["title"],flush=True)
-        env={k:v for k,v in os.environ.items() if k not in ("CENA_STUDIO_WORKER_PASSWORD","AI_API_KEY","ANTHROPIC_API_KEY","OPENAI_API_KEY")}
+        # Allowlist: the renderer gets only what it needs, never credentials from the user's environment.
+        keep=("PATH","HOME","LANG","LC_ALL","TMPDIR","XDG_RUNTIME_DIR","XDG_CACHE_HOME","USER","LOGNAME","SHELL","TZ")
+        env={k:os.environ[k] for k in keep if k in os.environ}
         env.update({"HYPERFRAMES_NO_TELEMETRY":"1","DO_NOT_TRACK":"1"})
-        subprocess.run([args.cli,"render",".","--output",str(output),"--fps","30","--quality",
-                        "draft" if job["source"]=="preview" else "standard","--workers","1"],
-                       cwd=folder,env=env,check=True,timeout=3600)
+        stop=threading.Event()
+        def pulse():
+            # Presence while rendering: keeps the job lease fresh and the dashboard accurate.
+            while not stop.wait(15):
+                try: req(path+"/heartbeat","POST",b"{}","application/json",timeout=20).close()
+                except Exception: pass
+        t=threading.Thread(target=pulse,daemon=True); t.start()
+        try:
+            subprocess.run([args.cli,"render",".","--output",str(output),"--fps","30","--quality",
+                            "draft" if job["source"]=="preview" else "standard","--workers","1"],
+                           cwd=folder,env=env,check=True,timeout=3600)
+        finally:
+            stop.set()
         if not output.is_file(): raise RuntimeError("CLI não gerou o vídeo")
         with output.open("rb") as stream:
             with req(path+"/result","POST",stream,"application/octet-stream",output.stat().st_size,900) as r:

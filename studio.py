@@ -93,6 +93,13 @@ def register(app, root, lock, pid_path, load, change, probe, run, csrf):
                        for p in directory.glob("*/meta.json")],
                       key=lambda item: item.get("created", 0), reverse=True)
 
+    def finish_auto(p, jid, status, note):
+        """Final state of an automatic run that was waiting for this motion job (no-op otherwise)."""
+        auto=load(p).get("auto_run") or {}
+        if auto.get("status")!="awaiting_motion" or auto.get("motion_job")!=jid: return {}
+        auto.update(status=status,awaiting_motion=False,motion_note=note,motion_finished=time.time())
+        return {"auto_run":auto}
+
     def job_check(p, jid, allowed=("running",)):
         item = load(p).get("motion_job", {})
         if not safe_id(jid) or item.get("id") != jid or item.get("status") not in allowed:
@@ -205,7 +212,7 @@ def register(app, root, lock, pid_path, load, change, probe, run, csrf):
         if not isinstance(data,dict): abort(400)
         return jsonify(enqueue(data)),202
 
-    def enqueue(data):
+    def enqueue(data, after_render=False):
         """Queue a HyperFrames opening job. Used by the route and by the automatic pipeline."""
         p=pid_path(str(data.get("project","")))
         source=data.get("source","preview")
@@ -215,7 +222,7 @@ def register(app, root, lock, pid_path, load, change, probe, run, csrf):
             previous=obj.get("motion_job",{})
             if previous.get("status")=="queued" or (previous.get("status")=="running" and time.time()-previous.get("claimed",0)<LEASE):
                 abort(409,"Já existe uma tarefa Motion neste projeto")
-            if obj["status"] in ("queued","analyzing","rendering") and not data.get("_after_render"): abort(409,"Aguarde o FFmpeg")
+            if obj["status"] in ("queued","analyzing","rendering") and not after_render: abort(409,"Aguarde o FFmpeg")
             base=p/(source+".mp4")
             if not obj.get(source+"_available") or not base.is_file():
                 abort(400,"Gere primeiro a prévia ou exportação FFmpeg")
@@ -254,27 +261,44 @@ def register(app, root, lock, pid_path, load, change, probe, run, csrf):
 
     @bp.get("/api/studio/worker")
     def worker_info():
-        return jsonify({"csrf":csrf,"version":"0.4.1"})
+        from version import VERSION
+        return jsonify({"csrf":csrf,"version":VERSION})
 
     @bp.post("/api/studio/claim")
     def claim():
-        try: dump(library/"worker-heartbeat.json",{"at":time.time()})
+        beat()
+        def take():
+            with lock:
+                candidates=[]
+                for p in root.iterdir():
+                    if not (p/"project.json").is_file(): continue
+                    item=load(p).get("motion_job",{})
+                    if item.get("status")=="queued":
+                        candidates.append((item["created"],p,item))
+                if not candidates: return None
+                _,p,item=min(candidates,key=lambda entry:entry[0])
+                item.update(status="running",claimed=time.time(),heartbeat=time.time())
+                change(p,motion_job=item)
+                return {**item,"project":p.name}
+        from gate import try_claim_motion
+        job=try_claim_motion(root,app.extensions.get("cena_ffmpeg_queue",lambda:0),take)
+        if not job: return ("",204)  # slot busy or nothing queued; the worker retries in a few seconds
+        return jsonify(job)
+
+    def beat(job=None):
+        try:
+            tmp=library/("worker-heartbeat.%s.tmp"%uuid.uuid4().hex)
+            tmp.write_text(json.dumps({"at":time.time(),"job":job}),encoding="utf-8"); tmp.replace(library/"worker-heartbeat.json")
         except OSError: pass
-        from gate import FFMPEG_BUSY
-        if FFMPEG_BUSY.is_set() or app.extensions.get("cena_ffmpeg_queue",lambda:0)():
-            return ("",204)  # FFmpeg owns the CPU; the worker retries in a few seconds
+
+    @bp.post("/api/studio/jobs/<pid>/<jid>/heartbeat")
+    def job_heartbeat(pid,jid):
+        p=pid_path(pid)
         with lock:
-            candidates=[]
-            for p in root.iterdir():
-                if not (p/"project.json").is_file(): continue
-                item=load(p).get("motion_job",{})
-                if item.get("status")=="queued":
-                    candidates.append((item["created"],p,item))
-            if not candidates: return ("",204)
-            _,p,item=min(candidates,key=lambda entry:entry[0])
-            item.update(status="running",claimed=time.time())
-            change(p,motion_job=item)
-            return jsonify({**item,"project":p.name})
+            item=job_check(p,jid)
+            item["heartbeat"]=time.time(); change(p,motion_job=item)
+        beat(jid)
+        return ("",204)
 
     @bp.post("/api/studio/jobs/<pid>/<jid>/cancel")
     def cancel(pid,jid):
@@ -282,7 +306,7 @@ def register(app, root, lock, pid_path, load, change, probe, run, csrf):
         with lock:
             item=job_check(p,jid,("queued",))
             item.update(status="cancelled")
-            change(p,motion_job=item)
+            change(p,motion_job=item,**finish_auto(p,jid,"partial","Abertura HyperFrames cancelada; vídeo FFmpeg aprovado permanece."))
         return jsonify(item)
 
     @bp.get("/api/studio/jobs/<pid>/<jid>/bundle")
@@ -318,13 +342,15 @@ def register(app, root, lock, pid_path, load, change, probe, run, csrf):
                 item=job_check(p,jid)
                 if abs(meta["duration"]-item["duration"])>1.0 or (meta["width"],meta["height"])!=(item["width"],item["height"]):
                     abort(400,"Resultado com duração ou resolução incompatível")
+                if not meta["audio"]: abort(400,"Resultado sem faixa de áudio")
+            # Full decode check outside the lock: a truncated or corrupt file is rejected.
+            try: run(["ffmpeg","-nostdin","-v","error","-xerror","-threads","1","-i",str(temp),"-f","null","-"],900)
+            except Exception: abort(400,"Resultado corrompido ou não decodificável")
+            with lock:
+                item=job_check(p,jid)
                 temp.replace(folder/"motion.mp4")
                 item.update(status="ready",finished=time.time())
-                extra={}
-                auto=load(p).get("auto_run") or {}
-                if auto.get("status")=="awaiting_motion" and auto.get("motion_job")==jid:
-                    auto.update(status="done",awaiting_motion=False,motion_finished=time.time()); extra["auto_run"]=auto
-                change(p,motion_job=item,**extra)
+                change(p,motion_job=item,**finish_auto(p,jid,"done","Abertura HyperFrames entregue e validada."))
         finally:
             temp.unlink(missing_ok=True)
         return jsonify(item)
@@ -335,11 +361,7 @@ def register(app, root, lock, pid_path, load, change, probe, run, csrf):
         with lock:
             item=job_check(p,jid)
             item.update(status="error",error=str((request.get_json(silent=True) or {}).get("error","Falha do worker"))[-1200:])
-            extra={}
-            auto=load(p).get("auto_run") or {}
-            if auto.get("status")=="awaiting_motion" and auto.get("motion_job")==jid:
-                auto.update(status="done",awaiting_motion=False,motion_error=item["error"][:300]); extra["auto_run"]=auto
-            change(p,motion_job=item,**extra)
+            change(p,motion_job=item,**finish_auto(p,jid,"motion_failed","Falha na abertura HyperFrames: "+item["error"][:240]))
         return jsonify(item)
 
     @bp.get("/api/studio/jobs/<pid>/<jid>/video")

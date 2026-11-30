@@ -9,6 +9,17 @@
 - Colorist escolhe look a partir das métricas medidas; Sound escolhe efeitos de transição dos kits licenciados; Branding aplica cor da marca; abertura HyperFrames enfileirada automaticamente quando há marca.
 - Reviewer: controle de qualidade do arquivo renderizado (duração, resolução, áudio, trechos pretos, nível e pico).
 - Título de abertura e chamada final opcionais. Link Revisar abre o projeto no Creative Director.
+- Auditoria de código do arquiteto (ChatGPT) aplicada antes da homologação:
+  - Reserva exclusiva de renderização (gate.py) com verificação e reserva sob o mesmo lock: FFmpeg e HyperFrames nunca simultâneos, um único worker Motion por vez, lease de 65 min (> timeout de 60 min do subprocesso) renovado por heartbeat.
+  - Consentimento explícito separado para IA textual (roteiro/cortes) e para envio de quadros; sem consentimento, nenhuma chamada ao gateway.
+  - Renderização em arquivo candidato: só substitui a prévia/exportação após aprovação do Reviewer; reprovado fica disponível para diagnóstico e a versão anterior é mantida.
+  - Reviewer: verifica decodificação completa (returncode), codec, congelamentos e duração contra o pedido.
+  - Estados finais da criação automática: awaiting_motion, done, partial, motion_failed, rejected, superseded.
+  - `_after_render` deixou de ser aceito pela API pública; worker com allowlist de ambiente e heartbeat durante a renderização; resultado Motion exige áudio e decodificação íntegra; host do gateway via urlsplit; Vision deduplica IDs; cache com versão do prompt; validação de tipos no modo; versão do worker centralizada.
+  - Preset Low Light Recovery para material escuro (em validação com filmagens reais); abertura com um único responsável (HyperFrames, título ou sobreposição FFmpeg).
+  - Teste multimodal com cores e posições aleatórias e correspondência exata.
+  - Unidade systemd com UMask, KillMode, TimeoutStopSec e NoNewPrivileges.
+  - 20+ novos testes (concorrência com dois jobs e quatro workers, consentimento, Reviewer reprovando, Motion sem áudio, duração insuficiente).
 - Revisão do arquiteto (ChatGPT) aplicada: trava de renderização compartilhada entre FFmpeg e worker HyperFrames (gate.py); cache das observações do Vision por mídia, tempo e modelo; Colorist considera saturação e variação de exposição entre cenas; teste multimodal real com imagem sintética de conteúdo conhecido (/api/intelligence/test-vision); estado "aguardando abertura HyperFrames" até o worker entregar.
 
 ## 0.4.1

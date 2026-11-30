@@ -1,15 +1,25 @@
-"""Render gate: FFmpeg (in-container queue) and the HyperFrames worker never render at the same time.
+"""Render gate: one exclusive owner of the render CPU at a time — "ffmpeg" (in-container queue) or "motion"
+(HyperFrames worker). The CPU is shared with other CENA services, so heavy jobs are strictly serialized.
 
-The CPU is shared with other CENA services, so heavy jobs are strictly serialized:
-- the motion worker gets no job while FFmpeg is busy or has queued work;
-- FFmpeg waits while a motion job is running (bounded wait, so an abandoned job cannot block forever).
+- The FFmpeg worker announces that it is waiting *before* checking, so no motion job can be claimed in
+  between (fixes the TASKS.get()/BUSY.set() window), then acquires ownership atomically.
+- A motion claim is decided under the same lock: refused while FFmpeg owns, waits or has queued work, and
+  while another motion job is still within its lease (so two workers never render at once).
+- The motion lease (MOTION_LEASE) is longer than the worker's subprocess timeout (60 min), so an expired lease
+  really means the job is gone, not that it is still rendering.
 """
 import json
 import threading
 import time
 
-FFMPEG_BUSY = threading.Event()
-MOTION_WAIT_MAX = 45 * 60  # seconds a fresh motion job may hold the CPU before FFmpeg proceeds anyway
+LOCK = threading.RLock()
+MOTION_LEASE = 65 * 60          # > worker subprocess timeout (3600 s)
+_state = {"owner": None, "since": 0.0, "ffmpeg_waiting": False}
+
+
+def state():
+    with LOCK:
+        return dict(_state)
 
 
 def motion_running(root):
@@ -17,15 +27,40 @@ def motion_running(root):
     for f in root.glob("*/project.json"):
         try: job = json.loads(f.read_text(encoding="utf-8")).get("motion_job", {})
         except (OSError, ValueError): continue
-        if job.get("status") == "running" and now - job.get("claimed", 0) < MOTION_WAIT_MAX:
+        if job.get("status") == "running" and now - job.get("heartbeat", job.get("claimed", 0)) < MOTION_LEASE:
             return True
     return False
 
 
-def wait_for_motion(root, on_wait=None, poll=5):
-    """Block the FFmpeg worker while a HyperFrames render is in progress. Returns seconds waited."""
+def acquire_ffmpeg(root, on_wait=None, poll=5):
+    """Block until FFmpeg owns the render slot. Returns seconds waited."""
     start = time.time()
-    while motion_running(root):
-        if on_wait: on_wait()
-        time.sleep(poll)
-    return time.time() - start
+    with LOCK: _state["ffmpeg_waiting"] = True
+    try:
+        while True:
+            with LOCK:
+                if not motion_running(root):
+                    _state.update(owner="ffmpeg", since=time.time())
+                    return time.time() - start
+            if on_wait: on_wait()
+            time.sleep(poll)
+    finally:
+        with LOCK: _state["ffmpeg_waiting"] = False
+
+
+def release_ffmpeg():
+    with LOCK:
+        if _state["owner"] == "ffmpeg": _state.update(owner=None, since=0.0)
+
+
+def ffmpeg_active():
+    with LOCK:
+        return _state["owner"] == "ffmpeg" or _state["ffmpeg_waiting"]
+
+
+def try_claim_motion(root, queued_ffmpeg, claim):
+    """Run `claim()` only if the render slot is free. Returns claim()'s result, or None when refused."""
+    with LOCK:
+        if _state["owner"] == "ffmpeg" or _state["ffmpeg_waiting"] or queued_ffmpeg() or motion_running(root):
+            return None
+        return claim()

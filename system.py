@@ -5,6 +5,7 @@ import re
 import shutil
 import subprocess
 import time
+from urllib.parse import urlsplit
 from flask import Blueprint, jsonify, render_template, request
 from version import VERSION
 
@@ -74,7 +75,7 @@ def register(app, root, tasks, settings_fn, gateway_fn):
         except (OSError, ValueError): pass
         base = os.getenv("AI_BASE_URL", "").strip()
         ai = {"gateway_configured": bool(base), "has_key": bool(os.getenv("AI_API_KEY")),
-              "host": re.sub(r"^[a-z]+://([^/:]+).*$", r"\1", base) if base else "",
+              "host": (urlsplit(base).hostname or "") if base else "",
               "models": settings_fn(root)}
         if request.args.get("probe") == "1" and base:
             t0 = time.time()
@@ -93,7 +94,7 @@ def register(app, root, tasks, settings_fn, gateway_fn):
             "render": {"threads": os.getenv("RENDER_THREADS", "2"), "queue": tasks.qsize()},
             "disk": {"path": str(root), "total": disk.total, "free": disk.free, "used": disk.used},
             "projects": projects, "ai": ai,
-            "motion_worker": {"last_seen_s": hb_age, "online": hb_age is not None and hb_age < 30},
+            "motion_worker": {"last_seen_s": hb_age, "online": hb_age is not None and hb_age < 45, "job": beat.get("job")},
         })
 
     app.register_blueprint(bp)

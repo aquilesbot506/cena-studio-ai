@@ -41,7 +41,7 @@ MODES = {
     },
     "commercial": {
         "label": "CENA Commercial",
-        "use": "Anúncios, vídeos falados, apresentações comerciais, institucional, campanhas",
+        "use": "Anúncios, apresentações comerciais, institucional, campanhas (montagem visual; falas ainda não são interpretadas)",
         "cut": (2.5, 4.5), "look": "Natural", "text_style": "lower",
         "motion": "tech", "sfx_every": 3, "texts": "frequentes",
         "brief": "Narrativa clara, gancho nos primeiros segundos, retenção, textos objetivos e chamada para ação no final.",
@@ -59,6 +59,7 @@ AGENT_LABEL = {"director": "CENA Director", "vision": "CENA Vision", "script": "
                "colorist": "CENA Colorist", "motion": "CENA Motion", "sound": "CENA Sound",
                "branding": "CENA Branding", "render": "Renderização", "reviewer": "CENA Reviewer"}
 BUSY = {"queued", "analyzing", "rendering"}
+VISION_PROMPT_VERSION = "v2"  # part of the Vision cache key: changing the prompt invalidates old observations
 SFX_WORDS = re.compile(r"whoosh|swoosh|swish|transition|transi|hit|impact|boom|riser|swipe|pop|click|glitch", re.I)
 
 
@@ -112,30 +113,38 @@ def ai_available(model):
     return bool(os.getenv("AI_BASE_URL", "").strip() and model)
 
 
-def qc(path, expected_duration, expected_size):
+def qc(path, expected_duration, expected_size, goal=None):
     """Reviewer checks on the rendered file. Returns (ok, list of findings)."""
     findings, ok = [], True
-    pr = subprocess.run(["ffprobe", "-v", "error", "-show_entries", "format=duration:stream=codec_type,width,height",
+    pr = subprocess.run(["ffprobe", "-v", "error", "-show_entries", "format=duration:stream=codec_type,codec_name,width,height",
                          "-of", "json", str(path)], capture_output=True, timeout=60)
+    if pr.returncode: return False, ["ffprobe não conseguiu ler o arquivo."]
     info = json.loads(pr.stdout or b"{}")
     streams = info.get("streams", [])
     v = next((s for s in streams if s.get("codec_type") == "video"), None)
     dur = float(info.get("format", {}).get("duration", 0) or 0)
     if not v: return False, ["Arquivo sem vídeo."]
+    if v.get("codec_name") != "h264": ok = False; findings.append(f"Codec de vídeo inesperado ({v.get('codec_name')}).")
     if (v["width"], v["height"]) != expected_size:
         ok = False; findings.append(f"Resolução {v['width']}x{v['height']} difere de {expected_size[0]}x{expected_size[1]}.")
     if abs(dur - expected_duration) > 0.75:
         ok = False; findings.append(f"Duração {dur:.2f}s difere do plano ({expected_duration:.2f}s).")
+    if goal and dur < goal * 0.8:
+        ok = False; findings.append(f"Duração {dur:.1f}s bem abaixo do pedido ({goal}s): filmagem insuficiente ou plano curto.")
     if not any(s.get("codec_type") == "audio" for s in streams):
         ok = False; findings.append("Sem faixa de áudio.")
-    r = subprocess.run(["ffmpeg", "-nostdin", "-hide_banner", "-threads", "1", "-i", str(path),
-                        "-vf", "scale=160:-2,blackdetect=d=0.4:pix_th=0.08", "-af", "volumedetect", "-f", "null", "-"],
-                       capture_output=True, timeout=600)
+    r = subprocess.run(["ffmpeg", "-nostdin", "-hide_banner", "-xerror", "-threads", "1", "-i", str(path),
+                        "-vf", "scale=160:-2,blackdetect=d=0.4:pix_th=0.08,freezedetect=n=0.003:d=2", "-af", "volumedetect", "-f", "null", "-"],
+                       capture_output=True, timeout=900)
     log = r.stderr.decode(errors="replace")
+    if r.returncode:
+        return False, findings + ["Falha ao decodificar o vídeo completo: " + log.strip().splitlines()[-1][:160] if log.strip() else "Falha ao decodificar o vídeo."]
     blacks = re.findall(r"black_start:([\d.]+) black_end:([\d.]+)", log)
     if blacks:
         total = sum(float(b) - float(a) for a, b in blacks)
         findings.append(f"{len(blacks)} trecho(s) escuro(s)/preto(s), total {total:.1f}s (início em {blacks[0][0]}s).")
+    freezes = re.findall(r"freeze_duration: ([\d.]+)", log)
+    if freezes: findings.append(f"{len(freezes)} trecho(s) congelado(s) por mais de 2 s.")
     mean = re.search(r"mean_volume:\s*(-?[\d.]+) dB", log)
     peak = re.search(r"max_volume:\s*(-?[\d.]+) dB", log)
     if mean and peak:
@@ -174,7 +183,7 @@ def run_auto(app, root, p, project, media, ctx):
         cache_file = p / "vision-cache.json"
         try: cache = json.loads(cache_file.read_text(encoding="utf-8"))
         except (OSError, ValueError): cache = {}
-        key = lambda s: f'{models["vision"]}|{s["arquivo"]}|{s["tempo"]}'
+        key = lambda s: f'{VISION_PROMPT_VERSION}|{models["vision"]}|{s["arquivo"]}|{s["tempo"]}'
         cached_hits = 0
         if opts.get("consent_vision") and ai_available(models["vision"]):
             for s in list(wanted):
@@ -205,9 +214,11 @@ def run_auto(app, root, p, project, media, ctx):
                                 {"type": "image_url", "image_url": {"url": "data:image/jpeg;base64," + img}}]
                 try:
                     rows = chat_json(models["vision"], [{"role": "user", "content": content}]).get("quadros", [])
-                    for item in rows if isinstance(rows, list) else []:
+                    seen = set()
+                    for item in (rows if isinstance(rows, list) else [])[:len(batch) * 2]:
                         row = clean_observation(item, expected)
-                        if row:
+                        if row and row["id"] not in seen:
+                            seen.add(row["id"])
                             row.update({k: metrics.get(row["id"], {}).get(k) for k in ("brilho", "contraste", "saturacao")})
                             observations.append(row)
                             cache[key(row)] = {k: v for k, v in row.items() if k not in ("id", "brilho", "contraste", "saturacao")}
@@ -235,7 +246,7 @@ def run_auto(app, root, p, project, media, ctx):
         tracker.start("script")
         lo, hi = mode["cut"]
         plan, source = None, "local"
-        if ai_available(models["director"]):
+        if opts.get("consent_text_ai") and ai_available(models["director"]):
             instruction = ("Você é o CENA Director/Script/Editor. Retorne somente JSON com titulo, roteiro e cortes "
                            "(arquivo, inicio, duracao, intencao, texto). Use apenas IDs e durações reais. "
                            f"Modo {mode['label']}: {mode['brief']} Cortes entre {lo} e {hi}s. Textos na tela {mode['texts']}, "
@@ -255,7 +266,8 @@ def run_auto(app, root, p, project, media, ctx):
         if plan:
             tracker.finish("script", summary=f"Roteiro por IA ({models['director']}).", output={"titulo": plan["titulo"], "roteiro": plan["roteiro"]})
         else:
-            tracker.finish("script", "fallback", "Roteiro local: abertura, desenvolvimento e encerramento (sem IA).")
+            why = "sem autorização para IA textual" if not opts.get("consent_text_ai") else "IA indisponível"
+            tracker.finish("script", "fallback", f"Roteiro local ({why}): abertura, desenvolvimento e encerramento.")
 
         tracker.start("editor")
         if plan:
@@ -287,7 +299,7 @@ def run_auto(app, root, p, project, media, ctx):
             sat = sum(m.get("saturacao") or 0 for m in vals) / len(vals)
             spread = max(m["brilho"] for m in vals) - min(m["brilho"] for m in vals)
             stats = f"brilho {b:.0f}, contraste {c:.0f}, saturação {sat:.0f}%, variação entre cenas {spread:.0f}"
-            if b < 60: look, reason = "Cinematic Contrast", f"material escuro ({stats}); evita escurecer mais"
+            if b < 60: look, reason = "Low Light Recovery", f"material escuro ({stats}); levanta sombras sem estourar o LED (preset ainda em validação com filmagens reais)"
             elif b > 165: look, reason = "Dark Premium", f"material claro ({stats}); reduz exposição"
             elif sat > 55: look, reason = "Film Look", f"saturação alta ({stats}); suaviza cores de LED"
             elif sat < 18 and mode is not MODES["commercial"]: look, reason = "Warm Cinema", f"cores apagadas ({stats}); aquece a imagem"
@@ -314,10 +326,15 @@ def run_auto(app, root, p, project, media, ctx):
         # ---- Motion / texts
         tracker.start("motion")
         cuts = plan["cortes"]
-        if opts.get("headline"): cuts[0]["texto"] = str(opts["headline"])[:120]
+        hf_opening = bool(brand or opts.get("motion_opening"))
+        if opts.get("headline"):
+            plan["titulo"] = str(opts["headline"])[:120]
+            if not hf_opening: cuts[0]["texto"] = plan["titulo"]
+        if hf_opening and cuts[0].get("texto") == plan["titulo"]: cuts[0]["texto"] = ""
         if opts.get("cta"): cuts[-1]["texto"] = str(opts["cta"])[:120]
         texts = sum(1 for c in cuts if c.get("texto"))
-        overlay = bool(opts.get("headline")) is False and project.get("overlay", True)
+        # One owner for the opening title: HyperFrames when queued, else the headline scene text, else FFmpeg's overlay.
+        overlay = (not hf_opening) and (not opts.get("headline")) and project.get("overlay", True)
 
         # ---- Sound
         tracker.start("sound")
@@ -336,7 +353,7 @@ def run_auto(app, root, p, project, media, ctx):
                 {"plan": project["plan"], "look": project.get("look"), "sound_text": project.get("sound_text"),
                  "overlay": project.get("overlay"), "saved_by": "auto", "at": time.time()}, ensure_ascii=False, indent=2), encoding="utf-8")
         change(p, plan=plan, plan_source=source, look=look, sound_text=sound_text, overlay=overlay,
-               storyboard=[], storyboard_id="", preview_available=False, export_available=False, media_info=media)
+               storyboard=[], storyboard_id="", media_info=media)
         tracker.finish("motion", summary=f"{texts} texto(s) animado(s) estilo {mode['text_style']} com fade." if texts else "Sem textos de cena (nenhum texto gerado ou informado).",
                        output={"textos": texts, "estilo": mode["text_style"]})
         if effects:
@@ -344,33 +361,44 @@ def run_auto(app, root, p, project, media, ctx):
         else:
             tracker.finish("sound", "skipped", "Nenhum efeito de transição encontrado nos kits importados (assets/sfx/*.wav)." if not pool else "Poucos cortes para efeitos.")
 
-        # ---- Render
+        # ---- Render (into a candidate file; the delivered file is replaced only after approval)
         tracker.start("render")
         target = opts.get("render", "preview")
-        process(p, target, finalize=False)
+        process(p, target, finalize=False, candidate=True)
         w, h = ctx["formats"][project["format"]]
         if target == "preview": w, h = w // 2, (h // 4) * 2
-        tracker.finish("render", summary=f"{'Prévia' if target == 'preview' else 'Exportação'} {w}x{h} renderizada.")
+        tracker.finish("render", summary=f"{'Prévia' if target == 'preview' else 'Exportação'} {w}x{h} renderizada (candidata).")
 
         # ---- Reviewer
         tracker.start("reviewer")
-        ok, findings = qc(p / f"{target}.mp4", plan["duracao"], (w, h))
-        tracker.finish("reviewer", "done" if ok else "error", ("Aprovado. " if ok else "Reprovado. ") + " ".join(findings), {"ok": ok, "achados": findings})
+        candidate = p / f"{target}-candidate.mp4"
+        ok, findings = qc(candidate, plan["duracao"], (w, h), goal)
+        if ok:
+            candidate.replace(p / f"{target}.mp4")
+            change(p, **{target + "_available": True, target + "_candidate": False})
+            tracker.finish("reviewer", "done", "Aprovado e publicado. " + " ".join(findings), {"ok": True, "achados": findings})
+        else:
+            change(p, **{target + "_candidate": True})
+            kept = "A versão anterior foi preservada." if (p / f"{target}.mp4").is_file() else "Nenhuma versão anterior para preservar."
+            tracker.finish("reviewer", "error", f"Reprovado; não publicado. {kept} " + " ".join(findings) + " A candidata fica disponível para diagnóstico.",
+                           {"ok": False, "achados": findings})
 
         # ---- optional HyperFrames opening (after a reviewed render)
-        if brand or opts.get("motion_opening"):
+        if hf_opening and ok:
             try:
                 job = app.extensions["cena_motion_enqueue"]({"project": p.name, "source": target, "title": plan["titulo"],
-                                                             "motion": mode["motion"], "brand": opts.get("brand") or None,
-                                                             "_after_render": True})
+                                                             "motion": mode["motion"], "brand": opts.get("brand") or None},
+                                                            after_render=True)
                 tracker.data["motion_job"] = job["id"]
                 tracker.data["awaiting_motion"] = True
                 tracker.step("motion")["summary"] += " Abertura HyperFrames na fila do worker."
             except Exception as e:
                 tracker.step("motion")["summary"] += f" Abertura HyperFrames não enfileirada: {getattr(e, 'description', str(e))[:160]}"
-        tracker.data.update(status="awaiting_motion" if tracker.data.get("awaiting_motion") else "done", finished=time.time())
-        tracker.save(status="ready" if target == "export" else "preview_ready", progress=100,
-                     warning="" if ok else "Revisão automática encontrou problemas; veja o relatório.")
+        final = "awaiting_motion" if tracker.data.get("awaiting_motion") else "done" if ok else "rejected"
+        tracker.data.update(status=final, finished=time.time())
+        published = (p / f"{target}.mp4").is_file()
+        tracker.save(status=("ready" if target == "export" else "preview_ready") if published else "planned", progress=100,
+                     warning="" if ok else "Revisão automática reprovou o novo vídeo; veja o relatório. A versão anterior foi mantida.")
     except Exception as e:
         for s in tracker.data["steps"]:
             if s["status"] == "running": s.update(status="error", summary=str(e)[-400:])
@@ -462,16 +490,24 @@ def register(app, root, lock, pid_path, load, change, tasks, csrf):
     def start(pid):
         p = pid_path(pid)
         data = request.get_json(silent=True)
-        if not isinstance(data, dict) or data.get("mode") not in MODES: abort(400, "Modo inválido")
-        if data.get("render", "preview") not in ("preview", "export"): abort(400, "Destino inválido")
+        if not isinstance(data, dict) or not isinstance(data.get("mode"), str) or data["mode"] not in MODES: abort(400, "Modo inválido")
+        if not isinstance(data.get("render", "preview"), str) or data.get("render", "preview") not in ("preview", "export"): abort(400, "Destino inválido")
         opts = {"mode": data["mode"], "render": data.get("render", "preview"),
                 "consent_vision": data.get("consent_vision") is True,
+                "consent_text_ai": data.get("consent_text_ai") is True,
                 "brand": data.get("brand") if isinstance(data.get("brand"), str) and re.fullmatch(r"[0-9a-f]{32}", data.get("brand") or "") else "",
                 "headline": str(data.get("headline", ""))[:80].strip(), "cta": str(data.get("cta", ""))[:80].strip(),
-                "look": str(data.get("look", ""))[:40], "motion_opening": data.get("motion_opening") is True}
+                "look": str(data.get("look", ""))[:40] if isinstance(data.get("look", ""), str) else "",
+                "motion_opening": data.get("motion_opening") is True}
         with lock:
             obj = load(p)
             if obj["status"] in BUSY: abort(409, "Projeto ocupado")
+            previous = obj.get("auto_run") or {}
+            if previous.get("status") == "awaiting_motion":
+                # A new run supersedes the pending opening: the motion job keeps its own snapshot and is not
+                # attached to the new run, so the project is never blocked by an offline worker.
+                previous.update(status="superseded", awaiting_motion=False)
+                change(p, auto_history=(obj.get("auto_history") or [])[-9:] + [previous])
             change(p, status="queued", progress=0, error="", auto_request=opts,
                    auto_run={"status": "queued", "options": opts, "steps": []})
             tasks.put((p, "auto"))

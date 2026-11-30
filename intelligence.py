@@ -203,10 +203,14 @@ def register(app,root,lock,pid_path,load,csrf):
     def test_vision():
         """Real multimodal check: a synthetic image with known content (red left half, blue right half)."""
         import subprocess
+        import random
         model=ai_settings(root)["vision"]
+        palette={"vermelho":("red",("vermelh","red")),"azul":("blue",("azul","blue")),"verde":("green",("verde","green")),
+                 "amarelo":("yellow",("amarel","yellow")),"branco":("white",("branc","white")),"preto":("black",("pret","black"))}
+        left,right=random.sample(list(palette),2)
         try:
-            img=subprocess.run(["ffmpeg","-nostdin","-v","error","-f","lavfi","-i","color=c=blue:s=256x256:d=1",
-                "-vf","drawbox=x=0:y=0:w=128:h=256:color=red:t=fill","-frames:v","1","-c:v","mjpeg","-f","image2pipe","pipe:1"],
+            img=subprocess.run(["ffmpeg","-nostdin","-v","error","-f","lavfi","-i",f"color=c={palette[right][0]}:s=256x256:d=1",
+                "-vf",f"drawbox=x=0:y=0:w=128:h=256:color={palette[left][0]}:t=fill","-frames:v","1","-c:v","mjpeg","-f","image2pipe","pipe:1"],
                 capture_output=True,timeout=20,check=True).stdout
         except Exception: return jsonify({"ok":False,"error":"FFmpeg não gerou a imagem de teste."}),500
         content=[{"type":"text","text":"Olhe a imagem. Ela tem duas metades de cores sólidas. Responda somente JSON {\"esquerda\":\"cor\",\"direita\":\"cor\"} com o nome da cor em português."},
@@ -214,8 +218,8 @@ def register(app,root,lock,pid_path,load,csrf):
         try:
             ans=chat_json(model,[{"role":"user","content":content}])
         except AIError as e: return jsonify({"ok":False,"model":model,"error":str(e)}),502
-        left=str(ans.get("esquerda","")).lower(); right=str(ans.get("direita","")).lower()
-        ok=("vermelh" in left or "red" in left) and ("azul" in right or "blue" in right)
-        return jsonify({"ok":ok,"model":model,"answer":{"esquerda":left[:40],"direita":right[:40]},
+        got_l=str(ans.get("esquerda","")).lower(); got_r=str(ans.get("direita","")).lower()
+        ok=any(k in got_l for k in palette[left][1]) and any(k in got_r for k in palette[right][1])
+        return jsonify({"ok":ok,"model":model,"expected":{"esquerda":left,"direita":right},"answer":{"esquerda":got_l[:40],"direita":got_r[:40]},
                         "message":"Modelo interpretou a imagem corretamente." if ok else "O modelo respondeu, mas não identificou o conteúdo da imagem: não use para Vision."}),(200 if ok else 422)
     app.register_blueprint(bp)

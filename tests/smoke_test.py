@@ -49,11 +49,20 @@ class FakeGateway(BaseHTTPRequestHandler):
         msgs = body["messages"]
         last = msgs[-1]["content"]
         if isinstance(last, list) and "duas metades" in last[0]["text"]:
-            content = {"esquerda": "vermelho", "direita": "azul"}
+            img = base64.b64decode(last[1]["image_url"]["url"].split(",", 1)[1])
+            rgb = subprocess.run(["ffmpeg", "-v", "error", "-i", "pipe:0", "-vf", "crop=64:64:32:96,scale=1:1", "-f", "rawvideo",
+                                  "-pix_fmt", "rgb24", "pipe:1"], input=img, capture_output=True).stdout
+            rgb2 = subprocess.run(["ffmpeg", "-v", "error", "-i", "pipe:0", "-vf", "crop=64:64:160:96,scale=1:1", "-f", "rawvideo",
+                                   "-pix_fmt", "rgb24", "pipe:1"], input=img, capture_output=True).stdout
+            names = {"vermelho": (255, 0, 0), "azul": (0, 0, 255), "verde": (0, 128, 0), "amarelo": (255, 255, 0),
+                     "branco": (255, 255, 255), "preto": (0, 0, 0)}
+            near = lambda c: min(names, key=lambda n: sum((a - b) ** 2 for a, b in zip(names[n], c)))
+            content = {"esquerda": near(rgb[:3]), "direita": near(rgb2[:3])}
         elif isinstance(last, list):  # vision batch
             ids = [c["text"].split()[1] for c in last if c["type"] == "text" and c["text"].startswith("Quadro ")]
             content = {"quadros": [{"id": i, "descricao": "Palco com estrutura de LED", "nota": 8,
-                                    "enquadramento": "aberto", "luz": "contraste alto", "uso": "abertura"} for i in ids]}
+                                    "enquadramento": "aberto", "luz": "contraste alto", "uso": "abertura"} for i in ids]
+                                  + [{"id": ids[0], "descricao": "duplicado", "nota": 1}, {"id": "F99", "descricao": "inexistente", "nota": 9}]}
         elif "status" in last and "ok" in last and len(msgs) == 1:
             content = {"status": "ok"}
         else:
@@ -222,7 +231,7 @@ if r.status_code != 404:
     r = create("Auto", fmt="9:16", duration=10)
     pid3 = r.get_json()["id"]
     r = client.post(f"/api/auto/{pid3}", headers=HDR,
-                    json={"mode": "social", "consent_vision": True, "brand": brand, "render": "preview"})
+                    json={"mode": "social", "consent_vision": True, "consent_text_ai": True, "brand": brand, "render": "preview"})
     check("auto iniciado", r.status_code == 202, r.data[:300])
     obj = wait(pid3, 400)
     run_ = obj.get("auto_run", {})
@@ -232,21 +241,59 @@ if r.status_code != 404:
     check("auto etapas registradas", steps and all(v in ("done", "skipped", "fallback") for v in steps.values()), steps)
     check("auto prévia existe", (DATA / pid3 / "preview.mp4").is_file())
     check("auto grava relatório visual revisável", (obj.get("vision_report") or {}).get("observed", 0) > 0)
+    vr = obj["vision_report"]["frames"]
+    check("Vision descarta IDs duplicados/inexistentes", len(vr) == len({f["id"] for f in vr}) and all(f["descricao"] != "duplicado" for f in vr), len(vr))
+    check("abertura única com HyperFrames", obj["overlay"] is False)
     check("auto duração completada", abs(obj["plan"]["duracao"] - 10) < 0.3, obj["plan"]["duracao"])
     check("auto SFX aplicados", steps.get("sound") == "done" and obj["sound_text"]["effects"], steps)
     check("auto cor da marca", obj["sound_text"]["color"] == "#ff2233")
     check("auto abertura HyperFrames na fila", obj.get("motion_job", {}).get("status") == "queued", obj.get("motion_job"))
-    # Render gate: the motion worker gets a job only when FFmpeg is idle.
-    from gate import FFMPEG_BUSY
-    FFMPEG_BUSY.set()
-    check("gate bloqueia worker durante FFmpeg", client.post("/api/studio/claim", headers=HDR).status_code == 204)
-    FFMPEG_BUSY.clear()
-    r = client.post("/api/studio/claim", headers=HDR)
-    check("worker recebe job com FFmpeg livre", r.status_code == 200 and r.get_json()["project"] == pid3, r.status_code)
+    # Render gate: the motion worker gets a job only when the render slot is free.
+    import gate, threading as _th
+    gate._state["ffmpeg_waiting"] = True
+    check("gate recusa claim com FFmpeg aguardando", client.post("/api/studio/claim", headers=HDR).status_code == 204)
+    gate._state["ffmpeg_waiting"] = False
+    gate._state["owner"] = "ffmpeg"
+    check("gate recusa claim com FFmpeg renderizando", client.post("/api/studio/claim", headers=HDR).status_code == 204)
+    gate.release_ffmpeg()
+    r = client.post("/api/studio/jobs", headers=HDR, json={"project": pid, "source": "export", "title": "Segundo job"})
+    check("segundo job Motion na fila", r.status_code == 202, r.data[:200])
+    results = []
+    def _claim():
+        results.append(studio.app.test_client().post("/api/studio/claim", headers=HDR).status_code)
+    ts = [_th.Thread(target=_claim) for _ in range(4)]
+    [t.start() for t in ts]; [t.join() for t in ts]
+    check("dois jobs, quatro workers simultâneos: só um renderiza", sorted(results) == [200, 204, 204, 204], results)
+    running = [x for x in (pid, pid3) if client.get(f"/api/creative/{x}", headers=AUTH).get_json()["motion_job"]["status"] == "running"]
+    check("apenas um job em execução", len(running) == 1, running)
+    # Finish whichever was claimed first if it is not pid3, so the following checks use pid3's job.
+    if running[0] != pid3:
+        j = client.get(f"/api/creative/{pid}", headers=AUTH).get_json()["motion_job"]
+        client.post(f"/api/studio/jobs/{pid}/{j['id']}/error", headers=HDR, json={"error": "fim do teste"})
+        check("job seguinte liberado após o primeiro terminar", client.post("/api/studio/claim", headers=HDR).status_code == 200)
+    obj = client.get(f"/api/creative/{pid3}", headers=AUTH).get_json()
+    job = obj["motion_job"]
+    check("segundo claim recusado com motion em execução", client.post("/api/studio/claim", headers=HDR).status_code == 204)
+    r = client.post(f"/api/studio/jobs/{pid3}/{job['id']}/heartbeat", headers=HDR)
+    check("heartbeat do worker durante render", r.status_code == 204)
+    # Motion result without audio is rejected.
+    noaudio = work / "noaudio.mp4"
+    subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", f"testsrc2=size={job['width']}x{job['height']}:rate=30:duration={job['duration']}",
+                    "-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p", str(noaudio)], check=True)
+    r = client.post(f"/api/studio/jobs/{pid3}/{job['id']}/result", headers={**HDR, "Content-Type": "application/octet-stream"}, data=noaudio.read_bytes())
+    check("resultado Motion sem áudio rejeitado", r.status_code == 400, r.status_code)
+    # Motion failure → automatic run gets a final state, not "done".
+    client.post(f"/api/studio/jobs/{pid3}/{job['id']}/error", headers=HDR, json={"error": "teste"})
+    obj = client.get(f"/api/creative/{pid3}", headers=AUTH).get_json()
+    check("falha Motion → auto_run motion_failed", obj["auto_run"]["status"] == "motion_failed", obj["auto_run"]["status"])
+    # _after_render from the public API must not bypass the busy check.
+    studio.change(DATA / pid3, status="rendering")
+    r = client.post("/api/studio/jobs", headers=HDR, json={"project": pid3, "source": "preview", "_after_render": True})
+    check("_after_render pela API pública ignorado", r.status_code == 409, r.status_code)
+    studio.change(DATA / pid3, status="preview_ready")
     # Re-run with vision: cached observations are reused, nothing re-sent for the same frames.
     before = len(CALLS)
-    client.post(f"/api/studio/jobs/{pid3}/{r.get_json()['id']}/error", headers=HDR, json={"error": "teste"})
-    client.post(f"/api/auto/{pid3}", headers=HDR, json={"mode": "social", "consent_vision": True, "render": "preview"})
+    client.post(f"/api/auto/{pid3}", headers=HDR, json={"mode": "social", "consent_vision": True, "consent_text_ai": True, "render": "preview"})
     obj = wait(pid3, 400)
     vis = [s for s in obj["auto_run"]["steps"] if s["agent"] == "vision"][0]
     check("auto preserva plano anterior no histórico", any((DATA / pid3 / "plan-history").glob("*.json")))
@@ -266,6 +313,32 @@ if r.status_code != 404:
     os.environ["AI_BASE_URL"] = saved
     r = client.post(f"/api/auto/{pid3}", headers=HDR, json={"mode": "invalido"})
     check("auto modo inválido", r.status_code == 400)
+    r = client.post(f"/api/auto/{pid3}", headers=HDR, json={"mode": ["social"]})
+    check("auto modo com tipo inválido", r.status_code == 400, r.status_code)
+    # Without consent, the gateway is configured but receives nothing.
+    before = len(CALLS)
+    client.post(f"/api/auto/{pid4}", headers=HDR, json={"mode": "social", "render": "preview"})
+    obj = wait(pid4, 400)
+    check("auto sem consentimento não chama IA", len(CALLS) == before and obj["auto_run"]["status"] == "done", len(CALLS) - before)
+    # Reviewer rejection keeps the previously delivered export untouched.
+    exp = DATA / pid4 / "export.mp4"
+    stamp = exp.stat().st_mtime_ns
+    import auto as _auto
+    real_qc = _auto.qc
+    _auto.qc = lambda *a, **k: (False, ["reprovação simulada"])
+    client.post(f"/api/auto/{pid4}", headers=HDR, json={"mode": "cinematic", "render": "export"})
+    obj = wait(pid4, 400)
+    _auto.qc = real_qc
+    check("Reviewer reprova → exportação anterior preservada", exp.stat().st_mtime_ns == stamp and obj["auto_run"]["status"] == "rejected"
+          and obj.get("export_candidate") and (DATA / pid4 / "export-candidate.mp4").is_file(), obj["auto_run"]["status"])
+    check("vídeo reprovado disponível para diagnóstico", client.get(f"/api/projects/{pid4}/media/export-candidate", headers=AUTH).status_code == 200)
+    # Insufficient footage: requested 60 s from ~15 s of clips → Reviewer must not approve.
+    r = create("Curto", fmt="1:1", duration=60)
+    pid5 = r.get_json()["id"]
+    client.post(f"/api/auto/{pid5}", headers=HDR, json={"mode": "cinematic", "render": "preview"})
+    obj = wait(pid5, 400)
+    check("duração insuficiente reprovada pelo Reviewer", obj["auto_run"]["status"] == "rejected" and not (DATA / pid5 / "preview.mp4").is_file(),
+          obj["auto_run"]["status"])
 
 server.shutdown()
 print()
