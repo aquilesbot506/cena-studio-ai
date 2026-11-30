@@ -269,23 +269,38 @@ if r.status_code != 404:
     # Finish whichever was claimed first if it is not pid3, so the following checks use pid3's job.
     if running[0] != pid3:
         j = client.get(f"/api/creative/{pid}", headers=AUTH).get_json()["motion_job"]
-        client.post(f"/api/studio/jobs/{pid}/{j['id']}/error", headers=HDR, json={"error": "fim do teste"})
+        client.post(f"/api/studio/jobs/{pid}/{j['id']}/error", headers={**HDR, "X-Lease-Token": j["lease_token"]}, json={"error": "fim do teste"})
         check("job seguinte liberado após o primeiro terminar", client.post("/api/studio/claim", headers=HDR).status_code == 200)
     obj = client.get(f"/api/creative/{pid3}", headers=AUTH).get_json()
     job = obj["motion_job"]
     check("segundo claim recusado com motion em execução", client.post("/api/studio/claim", headers=HDR).status_code == 204)
+    LT = {**HDR, "X-Lease-Token": job["lease_token"]}
     r = client.post(f"/api/studio/jobs/{pid3}/{job['id']}/heartbeat", headers=HDR)
+    check("heartbeat sem token de reserva recusado", r.status_code == 409, r.status_code)
+    r = client.post(f"/api/studio/jobs/{pid3}/{job['id']}/heartbeat", headers={**HDR, "X-Lease-Token": "0" * 32})
+    check("heartbeat com token errado recusado", r.status_code == 409, r.status_code)
+    r = client.post(f"/api/studio/jobs/{pid3}/{job['id']}/heartbeat", headers=LT)
     check("heartbeat do worker durante render", r.status_code == 204)
     # Motion result without audio is rejected.
     noaudio = work / "noaudio.mp4"
     subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", f"testsrc2=size={job['width']}x{job['height']}:rate=30:duration={job['duration']}",
                     "-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p", str(noaudio)], check=True)
-    r = client.post(f"/api/studio/jobs/{pid3}/{job['id']}/result", headers={**HDR, "Content-Type": "application/octet-stream"}, data=noaudio.read_bytes())
+    r = client.post(f"/api/studio/jobs/{pid3}/{job['id']}/result", headers={**LT, "Content-Type": "application/octet-stream"}, data=noaudio.read_bytes())
     check("resultado Motion sem áudio rejeitado", r.status_code == 400, r.status_code)
     # Motion failure → automatic run gets a final state, not "done".
-    client.post(f"/api/studio/jobs/{pid3}/{job['id']}/error", headers=HDR, json={"error": "teste"})
+    # Expired lease: the job is reaped on the next claim, and the old worker can no longer publish.
+    item = studio.load(DATA / pid3)["motion_job"]; item["lease_until"] = time.time() - 1
+    studio.change(DATA / pid3, motion_job=item)
+    r = client.post("/api/studio/claim", headers=HDR)
+    if r.status_code == 200:  # the claim may hand out the next queued job: release it so FFmpeg is not held
+        nj = r.get_json()
+        client.post(f"/api/studio/jobs/{nj['project']}/{nj['id']}/error", headers={**HDR, "X-Lease-Token": nj["lease_token"]}, json={"error": "liberado pelo teste"})
     obj = client.get(f"/api/creative/{pid3}", headers=AUTH).get_json()
-    check("falha Motion → auto_run motion_failed", obj["auto_run"]["status"] == "motion_failed", obj["auto_run"]["status"])
+    check("reserva expirada encerrada (expired → motion_failed)", obj["motion_job"]["status"] == "expired"
+          and obj["auto_run"]["status"] == "motion_failed", (obj["motion_job"]["status"], obj["auto_run"]["status"]))
+    r = client.post(f"/api/studio/jobs/{pid3}/{job['id']}/error", headers=LT, json={"error": "teste"})
+    check("worker com reserva vencida não publica", r.status_code == 409, r.status_code)
+    obj = client.get(f"/api/creative/{pid3}", headers=AUTH).get_json()
     # _after_render from the public API must not bypass the busy check.
     studio.change(DATA / pid3, status="rendering")
     r = client.post("/api/studio/jobs", headers=HDR, json={"project": pid3, "source": "preview", "_after_render": True})

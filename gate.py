@@ -27,7 +27,8 @@ def motion_running(root):
     for f in root.glob("*/project.json"):
         try: job = json.loads(f.read_text(encoding="utf-8")).get("motion_job", {})
         except (OSError, ValueError): continue
-        if job.get("status") == "running" and now - job.get("heartbeat", job.get("claimed", 0)) < MOTION_LEASE:
+        until = job.get("lease_until", job.get("heartbeat", job.get("claimed", 0)) + MOTION_LEASE)
+        if job.get("status") == "running" and now < until:
             return True
     return False
 

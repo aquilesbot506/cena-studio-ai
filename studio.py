@@ -1,4 +1,5 @@
 """Motion Studio: trusted composition generation and authenticated CLI worker bridge."""
+import hmac
 import html
 import json
 import os
@@ -100,11 +101,28 @@ def register(app, root, lock, pid_path, load, change, probe, run, csrf):
         auto.update(status=status,awaiting_motion=False,motion_note=note,motion_finished=time.time())
         return {"auto_run":auto}
 
-    def job_check(p, jid, allowed=("running",)):
+    def job_check(p, jid, allowed=("running",), lease=False):
         item = load(p).get("motion_job", {})
         if not safe_id(jid) or item.get("id") != jid or item.get("status") not in allowed:
             abort(409, "Tarefa inválida ou já encerrada")
+        if lease:
+            # Fencing: only the worker holding the current, unexpired lease may renew it or publish.
+            token = request.headers.get("X-Lease-Token", "")
+            if not item.get("lease_token") or not hmac.compare_digest(token, item["lease_token"]):
+                abort(409, "Reserva da tarefa inválida")
+            if item.get("lease_until", 0) < time.time():
+                abort(409, "Reserva da tarefa expirada")
         return item
+
+    def reap_expired():
+        """Running jobs whose lease ran out are closed so the slot and the automatic run are released."""
+        now = time.time()
+        for f in root.glob("*/project.json"):
+            p = f.parent
+            item = load(p).get("motion_job", {})
+            if item.get("status") == "running" and item.get("lease_until", now + 1) < now:
+                item.update(status="expired", error="Reserva expirada sem resultado do worker.")
+                change(p, motion_job=item, **finish_auto(p, item["id"], "motion_failed", "Abertura HyperFrames expirou sem resultado."))
 
     @bp.get("/studio")
     def page():
@@ -269,6 +287,7 @@ def register(app, root, lock, pid_path, load, change, probe, run, csrf):
         beat()
         def take():
             with lock:
+                reap_expired()
                 candidates=[]
                 for p in root.iterdir():
                     if not (p/"project.json").is_file(): continue
@@ -277,7 +296,8 @@ def register(app, root, lock, pid_path, load, change, probe, run, csrf):
                         candidates.append((item["created"],p,item))
                 if not candidates: return None
                 _,p,item=min(candidates,key=lambda entry:entry[0])
-                item.update(status="running",claimed=time.time(),heartbeat=time.time())
+                now=time.time()
+                item.update(status="running",claimed=now,heartbeat=now,lease_until=now+LEASE,lease_token=uuid.uuid4().hex)
                 change(p,motion_job=item)
                 return {**item,"project":p.name}
         from gate import try_claim_motion
@@ -295,8 +315,8 @@ def register(app, root, lock, pid_path, load, change, probe, run, csrf):
     def job_heartbeat(pid,jid):
         p=pid_path(pid)
         with lock:
-            item=job_check(p,jid)
-            item["heartbeat"]=time.time(); change(p,motion_job=item)
+            item=job_check(p,jid,lease=True)
+            now=time.time(); item.update(heartbeat=now,lease_until=now+LEASE); change(p,motion_job=item)
         beat(jid)
         return ("",204)
 
@@ -330,7 +350,7 @@ def register(app, root, lock, pid_path, load, change, probe, run, csrf):
     @bp.post("/api/studio/jobs/<pid>/<jid>/result")
     def result(pid,jid):
         p=pid_path(pid)
-        with lock: job_check(p,jid)
+        with lock: job_check(p,jid,lease=True)
         folder=p/"motion"/jid
         if not request.content_length or request.content_length > 2*1024**3:
             abort(413,"Resultado acima de 2 GB ou tamanho desconhecido")
@@ -339,7 +359,7 @@ def register(app, root, lock, pid_path, load, change, probe, run, csrf):
             with temp.open("wb") as out: shutil.copyfileobj(request.stream,out,length=1024*1024)
             meta=probe(temp)
             with lock:
-                item=job_check(p,jid)
+                item=job_check(p,jid,lease=True)
                 if abs(meta["duration"]-item["duration"])>1.0 or (meta["width"],meta["height"])!=(item["width"],item["height"]):
                     abort(400,"Resultado com duração ou resolução incompatível")
                 if not meta["audio"]: abort(400,"Resultado sem faixa de áudio")
@@ -347,7 +367,7 @@ def register(app, root, lock, pid_path, load, change, probe, run, csrf):
             try: run(["ffmpeg","-nostdin","-v","error","-xerror","-threads","1","-i",str(temp),"-f","null","-"],900)
             except Exception: abort(400,"Resultado corrompido ou não decodificável")
             with lock:
-                item=job_check(p,jid)
+                item=job_check(p,jid,lease=True)
                 temp.replace(folder/"motion.mp4")
                 item.update(status="ready",finished=time.time())
                 change(p,motion_job=item,**finish_auto(p,jid,"done","Abertura HyperFrames entregue e validada."))
@@ -359,7 +379,7 @@ def register(app, root, lock, pid_path, load, change, probe, run, csrf):
     def fail(pid,jid):
         p=pid_path(pid)
         with lock:
-            item=job_check(p,jid)
+            item=job_check(p,jid,lease=True)
             item.update(status="error",error=str((request.get_json(silent=True) or {}).get("error","Falha do worker"))[-1200:])
             change(p,motion_job=item,**finish_auto(p,jid,"motion_failed","Falha na abertura HyperFrames: "+item["error"][:240]))
         return jsonify(item)

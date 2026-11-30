@@ -34,8 +34,11 @@ password=(base64.b64decode(_b64).decode() if _b64 else os.getenv("CENA_STUDIO_WO
 auth="Basic "+base64.b64encode((args.user+":"+password).encode()).decode()
 csrf=""
 
+LEASE={}  # fencing token of the job this worker currently holds
+
 def _open(path,method,data,kind,length,timeout):
     headers={"Authorization":auth}
+    if LEASE.get("token") and "/api/studio/jobs/" in path: headers["X-Lease-Token"]=LEASE["token"]
     if method!="GET": headers["X-Studio-CSRF"]=csrf
     if kind: headers["Content-Type"]=kind
     if length is not None: headers["Content-Length"]=str(length)
@@ -59,6 +62,7 @@ def post(path,obj):
 
 def execute(job):
     path="/api/studio/jobs/"+job["project"]+"/"+job["id"]
+    LEASE["token"]=job.get("lease_token","")
     stop=threading.Event()
     def pulse():
         # Presence for the whole job (download, render, upload): keeps the lease fresh and the dashboard accurate.
@@ -120,5 +124,6 @@ while True:
             print("Falha:",str(e),flush=True)
             try: post("/api/studio/jobs/"+job["project"]+"/"+job["id"]+"/error",{"error":str(e)})
             except Exception as notify: print("Falha ao registrar erro:",str(notify),flush=True)
+        LEASE.clear()
     if args.once: break
     if not job: time.sleep(5)

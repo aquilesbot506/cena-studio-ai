@@ -7,6 +7,7 @@ from creative import register as register_creative, create_storyboard, ai_config
 from intelligence import gateway
 from system import register as register_system
 from version import VERSION
+from taskqueue import TaskQueue
 from gate import acquire_ffmpeg, release_ffmpeg
 from auto import register as register_auto, run_auto
 from flask import Flask, request, jsonify, render_template, send_from_directory, abort, Response
@@ -24,7 +25,7 @@ THREADS = str(max(1, min(4, int(os.getenv("RENDER_THREADS", "2")))))
 TOKEN = secrets.token_hex(32)
 app.config["CSRF_TOKEN"] = TOKEN
 LOCK = threading.RLock()
-TASKS = queue.Queue()
+TASKS = TaskQueue(ROOT/"_studio"/"queue.db")
 VIDEO = {".mp4", ".mov", ".mkv", ".webm", ".m4v"}
 AUDIO = {".mp3", ".wav", ".m4a", ".aac", ".flac", ".ogg"}
 FORMATS = {"9:16":(1080,1920), "16:9":(1920,1080), "1:1":(1080,1080), "4:5":(1080,1350)}
@@ -204,16 +205,21 @@ def process(p, mode, finalize=True, candidate=False):
 
 def worker():
     while True:
-        p,mode=TASKS.get()
+        tid,pid,mode=TASKS.get()
+        p=ROOT/pid
+        if not (p/"project.json").is_file():
+            TASKS.failed(tid,"projeto inexistente"); continue
         try:
             if acquire_ffmpeg(ROOT, lambda: change(p,status="queued",error="",warning="Aguardando o worker HyperFrames liberar o processador.")):
                 change(p,warning="")
             process(p,mode)
+            TASKS.done(tid)
         except Exception as e:
             app.logger.exception("Processamento falhou")
             change(p,status="error",error=str(e)[-1600:])
+            TASKS.failed(tid,e)
         finally:
-            release_ffmpeg(); TASKS.task_done()
+            release_ffmpeg()
 
 @app.get("/health")
 def health(): return {"status":"ok","version":VERSION}
@@ -284,11 +290,17 @@ def media_file(pid,kind):
     if kind not in ("preview","export","preview-candidate","export-candidate"): abort(404)
     return send_from_directory(pid_path(pid),kind+".mp4",as_attachment=(kind=="export"),conditional=True)
 
+# Startup recovery: work that was queued or running survives a restart (persistent queue).
+_requeued,_failed=TASKS.recover()
 for folder in ROOT.iterdir():
     if (folder/"project.json").is_file():
         try:
-            if load(folder)["status"] in ("queued","analyzing","rendering"):
-                change(folder,status="error",error="Processamento interrompido. Execute novamente.")
+            obj=load(folder)
+            if obj["status"] in ("queued","analyzing","rendering"):
+                if TASKS.pending_for(folder):
+                    change(folder,status="queued",progress=0,warning="Retomado automaticamente após reinício do Studio.")
+                else:
+                    change(folder,status="error",error="Processamento interrompido repetidamente. Execute novamente.")
         except Exception: app.logger.exception("Falha na recuperação")
 threading.Thread(target=worker,daemon=True,name="render-worker").start()
 
