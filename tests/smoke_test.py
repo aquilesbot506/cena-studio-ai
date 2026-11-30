@@ -109,6 +109,10 @@ def wait(pid, timeout=240):
     while time.time() - start < timeout:
         obj = client.get(f"/api/creative/{pid}", headers=AUTH).get_json()
         if obj["status"] not in ("queued", "analyzing", "rendering"):
+            import gate as _g  # the FFmpeg worker releases the render slot just after the status changes
+            for _ in range(100):
+                if _g.state()["owner"] is None and studio.TASKS.qsize() == 0: break
+                time.sleep(0.05)
             return obj
         time.sleep(0.5)
     raise TimeoutError(pid)

@@ -85,7 +85,10 @@ for _ in range(300):
     time.sleep(0.1)
 check("render em andamento antes da queda", st["status"] == "rendering", st["status"])
 proc.send_signal(signal.SIGKILL); proc.wait()
-subprocess.run(["pkill", "-9", "-f", str(DATA / pid)], check=False)  # orphaned ffmpeg children of the killed Studio
+for _cmd in Path("/proc").glob("[0-9]*/cmdline"):  # orphaned ffmpeg children of the killed Studio (no pkill in slim images)
+    try:
+        if str(DATA / pid).encode() in _cmd.read_bytes(): os.kill(int(_cmd.parent.name), signal.SIGKILL)
+    except (OSError, ValueError): pass
 
 port2 = free_port()
 proc2 = start(port2)
