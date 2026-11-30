@@ -16,7 +16,8 @@ mkdir -p "$CONF" "$HOME/.config/systemd/user"; chmod 700 "$CONF"
 if [ ! -s "$CONF/worker.env" ]; then
   read -rsp "Senha do CENA Studio (não aparece na tela): " PW; echo
   [ ${#PW} -ge 12 ] || { echo "Senha curta demais"; exit 1; }
-  umask 077; printf 'CENA_STUDIO_WORKER_PASSWORD=%s\n' "$PW" > "$CONF/worker.env"; unset PW
+  # Base64 keeps any character ($, quotes, backslashes, spaces) safe inside a systemd EnvironmentFile.
+  umask 077; printf 'CENA_STUDIO_WORKER_PASSWORD_B64=%s\n' "$(printf '%s' "$PW" | base64 -w0)" > "$CONF/worker.env"; unset PW
 fi
 chmod 600 "$CONF/worker.env"
 printf 'PATH=%s:%s:/usr/local/bin:/usr/bin:/bin\nHYPERFRAMES_CLI=%s\n' "$NODE_BIN" "$MOTION/node_modules/.bin" "$CLI" > "$CONF/worker-path.env"

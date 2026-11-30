@@ -340,6 +340,49 @@ if r.status_code != 404:
     check("duração insuficiente reprovada pelo Reviewer", obj["auto_run"]["status"] == "rejected" and not (DATA / pid5 / "preview.mp4").is_file(),
           obj["auto_run"]["status"])
 
+    # Supersede with a queued opening: the old queued job is cancelled and the new opening enters the queue.
+    r = create("Auto marca", fmt="9:16", duration=6)
+    pid6 = r.get_json()["id"]
+    client.post(f"/api/auto/{pid6}", headers=HDR, json={"mode": "social", "brand": brand, "render": "preview"})
+    first = wait(pid6, 400)
+    old_job = first.get("motion_job", {}).get("id")
+    client.post(f"/api/auto/{pid6}", headers=HDR, json={"mode": "social", "brand": brand, "render": "preview"})
+    obj = wait(pid6, 400)
+    check("execução substituída cancela abertura antiga e enfileira a nova",
+          obj["auto_history"][-1]["status"] == "superseded" and obj["motion_job"]["id"] != old_job
+          and obj["motion_job"]["status"] == "queued" and obj["auto_run"]["status"] == "awaiting_motion",
+          (obj["auto_run"]["status"], obj.get("motion_job", {}).get("status")))
+
+    # Real worker end to end over HTTP: fake HyperFrames CLI, heartbeat, upload, CSRF rotation mid-job.
+    from werkzeug.serving import make_server
+    http = make_server("127.0.0.1", 0, studio.app, threaded=True)
+    threading.Thread(target=http.serve_forever, daemon=True).start()
+    tools = Path(tempfile.mkdtemp(prefix="cena-worker-"))
+    (tools / "gsap.min.js").write_text("/* stub */")
+    cli = tools / "hyperframes"
+    cli.write_text("#!/bin/sh\n# fake renderer: signals the test, waits, then copies the footage as the output\n"
+                   f"touch {tools}/rendering\nsleep 2\ncp footage.mp4 \"$4\"\n")
+    cli.chmod(0o755)
+    def rotate():
+        # Simulates a Studio restart mid-job: the worker's cached CSRF becomes stale before the upload.
+        for _ in range(600):
+            if (tools / "rendering").exists():
+                studio.TOKEN = "rotated" + studio.TOKEN[7:]; studio.app.config["CSRF_TOKEN"] = studio.TOKEN; return
+            time.sleep(0.05)
+    threading.Thread(target=rotate, daemon=True).start()
+    env = {**os.environ, "CENA_STUDIO_WORKER_PASSWORD_B64": base64.b64encode(PASSWORD.encode()).decode()}
+    logs = []
+    for _ in range(4):  # oldest queued job first: drain until this project's opening is delivered
+        w = subprocess.run([sys.executable, str(REPO / "scripts" / "motion_worker.py"), "--url", f"http://127.0.0.1:{http.server_port}",
+                            "--gsap", str(tools / "gsap.min.js"), "--cli", str(cli), "--once"], env=env, capture_output=True, text=True, timeout=300)
+        logs.append(w.stdout[-200:] + w.stderr[-200:])
+        if client.get(f"/api/creative/{pid6}", headers=AUTH).get_json()["motion_job"]["status"] != "queued": break
+    obj = client.get(f"/api/creative/{pid6}", headers=AUTH).get_json()
+    check("worker real: CSRF trocado durante o job e upload repetido", studio.TOKEN.startswith("rotated"), studio.TOKEN[:8])
+    check("worker real: abertura entregue e validada", obj["motion_job"]["status"] == "ready" and obj["auto_run"]["status"] == "done",
+          (obj["motion_job"].get("status"), obj["auto_run"]["status"], logs))
+    http.shutdown()
+
 server.shutdown()
 print()
 print(f"{'OK' if not FAILED else 'FALHAS: ' + ', '.join(FAILED)}  ·  dados em {DATA}")

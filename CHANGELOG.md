@@ -9,6 +9,7 @@
 - Colorist escolhe look a partir das métricas medidas; Sound escolhe efeitos de transição dos kits licenciados; Branding aplica cor da marca; abertura HyperFrames enfileirada automaticamente quando há marca.
 - Reviewer: controle de qualidade do arquivo renderizado (duração, resolução, áudio, trechos pretos, nível e pico).
 - Título de abertura e chamada final opcionais. Link Revisar abre o projeto no Creative Director.
+- Segunda revisão do arquiteto: execução substituída cancela a abertura enfileirada antiga e a nova entra na fila (ou termina como partial); worker renova o CSRF e repete uma vez após 403 (reinício do Studio durante o job), reenviando o arquivo; heartbeat durante todo o job; lease único compartilhado; instalador grava a senha em base64 (qualquer caractere). Teste ponta a ponta do worker real por HTTP com troca de CSRF no meio do job.
 - Auditoria de código do arquiteto (ChatGPT) aplicada antes da homologação:
   - Reserva exclusiva de renderização (gate.py) com verificação e reserva sob o mesmo lock: FFmpeg e HyperFrames nunca simultâneos, um único worker Motion por vez, lease de 65 min (> timeout de 60 min do subprocesso) renovado por heartbeat.
   - Consentimento explícito separado para IA textual (roteiro/cortes) e para envio de quadros; sem consentimento, nenhuma chamada ao gateway.

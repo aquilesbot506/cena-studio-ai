@@ -394,7 +394,9 @@ def run_auto(app, root, p, project, media, ctx):
                 tracker.step("motion")["summary"] += " Abertura HyperFrames na fila do worker."
             except Exception as e:
                 tracker.step("motion")["summary"] += f" Abertura HyperFrames não enfileirada: {getattr(e, 'description', str(e))[:160]}"
-        final = "awaiting_motion" if tracker.data.get("awaiting_motion") else "done" if ok else "rejected"
+                tracker.data["opening_failed"] = True
+        final = ("awaiting_motion" if tracker.data.get("awaiting_motion") else "partial" if tracker.data.get("opening_failed")
+                 else "done" if ok else "rejected")
         tracker.data.update(status=final, finished=time.time())
         published = (p / f"{target}.mp4").is_file()
         tracker.save(status=("ready" if target == "export" else "preview_ready") if published else "planned", progress=100,
@@ -507,7 +509,11 @@ def register(app, root, lock, pid_path, load, change, tasks, csrf):
                 # A new run supersedes the pending opening: the motion job keeps its own snapshot and is not
                 # attached to the new run, so the project is never blocked by an offline worker.
                 previous.update(status="superseded", awaiting_motion=False)
-                change(p, auto_history=(obj.get("auto_history") or [])[-9:] + [previous])
+                extra = {}
+                job = obj.get("motion_job") or {}
+                if job.get("status") == "queued" and job.get("id") == previous.get("motion_job"):
+                    job.update(status="cancelled", note="Cancelado: execução automática substituída."); extra["motion_job"] = job
+                change(p, auto_history=(obj.get("auto_history") or [])[-9:] + [previous], **extra)
             change(p, status="queued", progress=0, error="", auto_request=opts,
                    auto_run={"status": "queued", "options": opts, "steps": []})
             tasks.put((p, "auto"))

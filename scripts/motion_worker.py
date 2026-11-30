@@ -29,16 +29,29 @@ if url.scheme!="https" and not (url.scheme=="http" and url.hostname in ("127.0.0
     parser.error("Use HTTPS ou HTTP em loopback/túnel SSH")
 if not Path(args.gsap).is_file(): parser.error("GSAP local não encontrado. Consulte MOTION.md.")
 if not shutil.which(args.cli): parser.error("CLI HyperFrames não encontrada no PATH. Use --cli.")
-password=os.getenv("CENA_STUDIO_WORKER_PASSWORD") or getpass.getpass("Senha do Studio: ")
+_b64=os.getenv("CENA_STUDIO_WORKER_PASSWORD_B64","")
+password=(base64.b64decode(_b64).decode() if _b64 else os.getenv("CENA_STUDIO_WORKER_PASSWORD")) or getpass.getpass("Senha do Studio: ")
 auth="Basic "+base64.b64encode((args.user+":"+password).encode()).decode()
 csrf=""
 
-def req(path,method="GET",data=None,kind=None,length=None,timeout=120):
+def _open(path,method,data,kind,length,timeout):
     headers={"Authorization":auth}
     if method!="GET": headers["X-Studio-CSRF"]=csrf
     if kind: headers["Content-Type"]=kind
     if length is not None: headers["Content-Length"]=str(length)
     return urllib.request.urlopen(urllib.request.Request(base+path,data=data,method=method,headers=headers),timeout=timeout)
+
+def req(path,method="GET",data=None,kind=None,length=None,timeout=120,reopen=None):
+    """Request with one controlled retry after 403: the Studio issues a new CSRF token when it restarts.
+    For streamed uploads pass `reopen`, a callable returning a fresh stream, so the retry re-sends the file."""
+    global csrf
+    try:
+        return _open(path,method,data,kind,length,timeout)
+    except urllib.error.HTTPError as e:
+        if e.code!=403 or method=="GET": raise
+        with _open("/api/studio/worker","GET",None,None,None,30) as r: csrf=json.loads(r.read())["csrf"]
+        if reopen: data=reopen()
+        return _open(path,method,data,kind,length,timeout)
 
 def post(path,obj):
     with req(path,"POST",json.dumps(obj).encode(),"application/json") as r:
@@ -46,6 +59,19 @@ def post(path,obj):
 
 def execute(job):
     path="/api/studio/jobs/"+job["project"]+"/"+job["id"]
+    stop=threading.Event()
+    def pulse():
+        # Presence for the whole job (download, render, upload): keeps the lease fresh and the dashboard accurate.
+        while not stop.wait(15):
+            try: req(path+"/heartbeat","POST",b"{}","application/json",timeout=20).close()
+            except Exception: pass
+    threading.Thread(target=pulse,daemon=True).start()
+    try:
+        _execute(job,path)
+    finally:
+        stop.set()
+
+def _execute(job,path):
     with tempfile.TemporaryDirectory(prefix="cena-motion-") as d:
         folder=Path(d); archive=folder/"project.zip"
         with req(path+"/bundle",timeout=900) as r, archive.open("wb") as out:
@@ -64,23 +90,18 @@ def execute(job):
         keep=("PATH","HOME","LANG","LC_ALL","TMPDIR","XDG_RUNTIME_DIR","XDG_CACHE_HOME","USER","LOGNAME","SHELL","TZ")
         env={k:os.environ[k] for k in keep if k in os.environ}
         env.update({"HYPERFRAMES_NO_TELEMETRY":"1","DO_NOT_TRACK":"1"})
-        stop=threading.Event()
-        def pulse():
-            # Presence while rendering: keeps the job lease fresh and the dashboard accurate.
-            while not stop.wait(15):
-                try: req(path+"/heartbeat","POST",b"{}","application/json",timeout=20).close()
-                except Exception: pass
-        t=threading.Thread(target=pulse,daemon=True); t.start()
-        try:
-            subprocess.run([args.cli,"render",".","--output",str(output),"--fps","30","--quality",
-                            "draft" if job["source"]=="preview" else "standard","--workers","1"],
-                           cwd=folder,env=env,check=True,timeout=3600)
-        finally:
-            stop.set()
+        subprocess.run([args.cli,"render",".","--output",str(output),"--fps","30","--quality",
+                        "draft" if job["source"]=="preview" else "standard","--workers","1"],
+                       cwd=folder,env=env,check=True,timeout=3600)
         if not output.is_file(): raise RuntimeError("CLI não gerou o vídeo")
-        with output.open("rb") as stream:
-            with req(path+"/result","POST",stream,"application/octet-stream",output.stat().st_size,900) as r:
+        streams=[]
+        def reopen():
+            f=output.open("rb"); streams.append(f); return f
+        try:
+            with req(path+"/result","POST",reopen(),"application/octet-stream",output.stat().st_size,900,reopen=reopen) as r:
                 print("Resultado enviado:",json.loads(r.read())["status"],flush=True)
+        finally:
+            for f in streams: f.close()
 
 with req("/api/studio/worker") as r:
     csrf=json.loads(r.read())["csrf"]

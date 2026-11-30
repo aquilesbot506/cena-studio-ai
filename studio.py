@@ -14,7 +14,7 @@ from flask import Blueprint, abort, jsonify, render_template, request, send_file
 MOTIONS = {"minimal": "Minimalista premium", "impact": "High Energy", "tech": "Technology Motion"}
 HEX = re.compile(r"^#[0-9a-fA-F]{6}$")
 BUSY = {"queued", "running"}
-LEASE = 7200
+from gate import MOTION_LEASE as LEASE  # single lease constant shared with the render gate
 
 def safe_id(value):
     return isinstance(value, str) and re.fullmatch(r"[0-9a-f]{32}", value)
@@ -220,7 +220,7 @@ def register(app, root, lock, pid_path, load, change, probe, run, csrf):
         with lock:
             obj=load(p)
             previous=obj.get("motion_job",{})
-            if previous.get("status")=="queued" or (previous.get("status")=="running" and time.time()-previous.get("claimed",0)<LEASE):
+            if previous.get("status")=="queued" or (previous.get("status")=="running" and time.time()-previous.get("heartbeat",previous.get("claimed",0))<LEASE):
                 abort(409,"Já existe uma tarefa Motion neste projeto")
             if obj["status"] in ("queued","analyzing","rendering") and not after_render: abort(409,"Aguarde o FFmpeg")
             base=p/(source+".mp4")
@@ -262,7 +262,7 @@ def register(app, root, lock, pid_path, load, change, probe, run, csrf):
     @bp.get("/api/studio/worker")
     def worker_info():
         from version import VERSION
-        return jsonify({"csrf":csrf,"version":VERSION})
+        return jsonify({"csrf":app.config.get("CSRF_TOKEN",csrf),"version":VERSION})
 
     @bp.post("/api/studio/claim")
     def claim():
