@@ -69,5 +69,17 @@ Auditoria estática da 0.6.0: manter em homologação, corrigir P0-01..04, avali
 - Voltar à estável: `git checkout main && docker compose up -d --build`.
 - Dados: /mnt/cena-arquivos/cena-studio-ai/data (backups em /mnt/cena-arquivos/backups/cena-studio-ai/). Nunca apagar originais, backups ou o volume antigo sem autorização.
 
+## Parecer do ChatGPT sobre a 0.6.1 (2026-11-30 ~14:30 UTC)
+P0-01, P0-02, P0-03 aprovados; P0-04 parcial. BLOCK=6 adequado. Merge da 0.6.1 liberado só após (7 de 14 critérios ok):
+- A01 (bloqueador): templates/project.html:218 — recriação automática deve enviar consent_text_ai/consent_vision apenas se === true (hoje !== false). Teste com projeto sem auto_request.
+- A02: Sound Designer posiciona SFX antes de resolve(); ordem correta = plano → resolve em quadros → manifesto → SFX/textos/áudio → render → Reviewer. Manifesto deve conter eventos de áudio, batidas usadas e intervalos de texto.
+- A03: Reviewer deve exigir actual_frames == manifest.frames no MP4 final (após mix e HyperFrames).
+- A04: templates/project.html:141 — troca de versão chama renderStage() mas não renderStrip().
+- A05: music.py soft snap — validar também o material do próximo corte antes de mover a fronteira.
+- Testes: transição obrigatória nas fronteiras de bloco (6/7, 12/13, 36/37), continuidade de áudio nelas, conteúdo de quadros com segmentos coloridos.
+- v0.6.2 aprovada: planejador narrativo global (gancho 0-8%, contexto 8-22%, valorização 22-45%, crescendo 45-65%, clímax 65-85%, respiro 85-92%, encerramento 92-100%); papel da IA é preferência; não usar só shot_score.
+Já feito: clímax restrito à 2a metade (8319306), render real Test 01 com curva corrigida (~/cena-test-logs/compare-test01-b e ~/Movies/CENA-Studio-Homologacao no Mac).
+Patch pronto para A01+A04 (e earliest=0.6) foi bloqueado pela política local do Mac (falso positivo de credenciais) — aplicar manualmente ou com aprovação do usuário.
+
 ## Próxima ação exata
-Enviar ao ChatGPT o relatório da 0.6.1 (benchmark, implantação, render real, achado do clímax) e pedir auditoria; depois corrigir `assign_roles`.
+Aplicar A01 e A04 (patch acima), depois A03, A05, A02 e os testes de fronteira; reenviar ao ChatGPT.
