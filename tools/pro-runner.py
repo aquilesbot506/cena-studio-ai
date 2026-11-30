@@ -52,7 +52,7 @@ def main():
               "Peça aprovação antes da versão final. Informe o caminho de cada MP4.")
     if args.headless:
         prompt += (" Modo não interativo: produza uma amostra, revise tecnicamente, depois gere um candidato final; "
-                   "não publique nada. Se uma permissão for negada, informe a limitação e encerre.")
+                   "não publique nada. Grave somente o candidato final revisado como CENA-FINAL.mp4 na raiz deste projeto. Se uma permissão for negada, informe a limitação e encerre.")
         return subprocess.call([claude, "--print", "--permission-mode", "default", prompt], cwd=work)
     return subprocess.call([claude, "--permission-mode", "default", prompt], cwd=work)
 
