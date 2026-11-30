@@ -1,51 +1,233 @@
-<!doctype html>
-<html lang="pt-BR"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="csrf" content="{{ csrf }}"><title>CENA Studio AI</title>
+{% extends "base.html" %}
+{% block title %}Produção — CENA Studio AI{% endblock %}
+{% block heading %}Produção{% endblock %}
+{% block head %}
 <style>
-:root{color-scheme:dark;--bg:#101114;--panel:#18191d;--line:#2b2d34;--red:#ec404b;--muted:#9b9da6}*{box-sizing:border-box}body{margin:0;background:var(--bg);color:#f6f6f7;font:14px system-ui,sans-serif}aside{position:fixed;inset:0 auto 0 0;width:220px;background:#141519;border-right:1px solid var(--line);padding:28px 18px}.logo{font-size:26px;font-weight:900;letter-spacing:-1.7px;color:var(--red)}.logo span{color:white;font-size:15px;letter-spacing:0}.sub{font-size:11px;color:var(--muted);letter-spacing:2px;margin:6px 0 35px}nav a{display:block;padding:13px 14px;margin-bottom:5px;border-radius:7px;color:#c0c1c8;text-decoration:none}nav a:hover,nav a:first-child{background:#352024;color:white}.version{position:absolute;bottom:22px;color:var(--muted);font-size:11px}main{margin-left:220px;padding:35px;max-width:1600px}header{display:flex;justify-content:space-between;align-items:center;gap:16px}h1{font-size:27px;letter-spacing:-.8px;margin:0}h2{font-size:17px;margin:0 0 18px}p{color:var(--muted);line-height:1.5}.metrics{display:grid;grid-template-columns:repeat(3,1fr);gap:14px;margin:26px 0}.metric,.panel,.project{background:var(--panel);border:1px solid var(--line);border-radius:11px;padding:21px}.metric b{display:block;font-size:29px;margin-top:8px}.metric span,.small{color:var(--muted);font-size:12px}.layout{display:grid;grid-template-columns:minmax(300px,1fr) minmax(300px,1fr);gap:18px;align-items:start}.fields{display:grid;grid-template-columns:1fr 1fr;gap:13px}.full{grid-column:1/-1}label{display:block;font-size:12px;font-weight:600;color:#cacbd2;margin-bottom:6px}input,select,textarea{width:100%;background:#101115;color:#f0f0f4;border:1px solid #353740;border-radius:7px;padding:11px;font:inherit}textarea{resize:vertical;min-height:95px}input[type=checkbox]{width:auto;accent-color:var(--red)}.check{display:flex;align-items:flex-start;gap:9px;font-weight:400;line-height:1.4}button,.btn{display:inline-block;border:0;background:#d52f3b;color:#fff;padding:10px 15px;font:600 13px system-ui;border-radius:7px;text-decoration:none;cursor:pointer}button:disabled{opacity:.45;cursor:not-allowed}.secondary{background:#26282f;border:1px solid #3c3e45}.upload{border:1px dashed #555762;border-radius:8px;padding:15px;background:#121317}.upload input{border:0;padding:8px 0}.project{margin-bottom:12px;padding:16px}.project h3{font-size:15px;margin:0 0 8px;overflow-wrap:anywhere}.actions{display:flex;gap:7px;flex-wrap:wrap;margin-top:13px}.status{color:#f29196;font-size:12px}progress{width:100%;height:7px;accent-color:var(--red);margin-top:10px}pre{white-space:pre-wrap;overflow-wrap:anywhere;font:12px system-ui;color:#c3c4ce;max-height:240px;overflow:auto;background:#101114;padding:12px;border-radius:7px}video{width:100%;max-height:420px;background:#090a0b;border-radius:8px;margin-top:10px}.warning{color:#e6b86b}.error{color:#ff8790;white-space:pre-wrap;overflow-wrap:anywhere}.empty{padding:25px;text-align:center;color:var(--muted)}.auto{border:1px solid #5a2228;background:linear-gradient(180deg,#1d1214,#16171b);border-radius:11px;padding:16px;margin-top:4px}.auto h3{margin:0 0 4px;font-size:15px}.hero{font-size:16px;padding:15px 22px;width:100%;margin-top:12px;letter-spacing:.2px;box-shadow:0 6px 24px #e5394533}.steps{list-style:none;padding:0;margin:12px 0 0;display:grid;gap:4px}.steps li{display:grid;grid-template-columns:18px 130px 1fr;gap:8px;font-size:12px;align-items:start;color:#c3c4ce}.steps b{font-weight:600;color:#fff}.st-done{color:#4cc38a}.st-fallback,.st-skipped{color:#e6b86b}.st-error{color:#ff8790}.st-running{color:#ec404b;animation:pulse 1s infinite}.st-pending{color:#555}@keyframes pulse{50%{opacity:.35}}footer{margin:25px 0;color:var(--muted);font-size:12px}@media(max-width:1100px){.layout{grid-template-columns:1fr}}@media(max-width:660px){aside{position:static;width:auto;padding:15px 20px}nav{display:flex;overflow:auto}nav a{white-space:nowrap;padding:8px}.sub,.version{display:none}main{margin:0;padding:20px}.metrics{gap:8px}.metric{padding:12px}.metric b{font-size:23px}.fields{grid-template-columns:1fr}.full{grid-column:auto}}
-</style></head><body>
-<aside><div class="logo">CENA <span>STUDIO AI</span></div><div class="sub">CREATIVE WORKSPACE</div><nav><a href="#overview">Visão geral</a><a href="#new">Novo projeto</a><a href="#projects">Meus projetos</a><a href="/studio">Motion &amp; Brand Studio</a><a href="/creative">Creative Director</a><a href="/sound">Sound &amp; Text Studio</a><a href="/intelligence">Creative Intelligence</a><a href="/system">Sistema</a></nav><div class="version">CENA Studio AI · v{{ version }}</div></aside>
-<main id="overview"><header><div><h1>Estúdio criativo</h1><p>Da filmagem bruta ao conteúdo final.</p></div><a class="btn" href="#new">+ Novo projeto</a></header>
-<section class="metrics"><div class="metric"><span>Projetos</span><b id="total">0</b></div><div class="metric"><span>Processando</span><b id="active">0</b></div><div class="metric"><span>Exportados</span><b id="done">0</b></div></section>
-<div class="layout"><section class="panel" id="new"><h2>Novo projeto</h2>
-<form id="form"><div class="fields">
-<div class="full"><label for="name">Nome do projeto</label><input id="name" name="name" required maxlength="120" placeholder="Aftermovie — evento corporativo"></div>
-<div class="full upload"><label for="videos">Filmagens originais · até 60 vídeos</label><input type="file" id="videos" name="videos" accept=".mp4,.mov,.mkv,.webm,.m4v" multiple required><div class="small">MP4, MOV, MKV, WebM e M4V</div></div>
-<div class="full"><label for="music">Trilha sonora opcional</label><input type="file" id="music" name="music" accept=".mp3,.wav,.m4a,.aac,.flac,.ogg"></div>
-<div><label for="style">Estilo de edição</label><select id="style" name="style"><option>Cinematográfico</option><option>High Energy</option><option>Institucional premium</option><option>Equipment Showcase</option><option>Behind the Scenes</option><option>Comercial Ads</option><option>Minimalista Premium</option><option>Technology Motion</option></select></div>
-<div><label for="theme">Tema</label><input id="theme" name="theme" placeholder="Estrutura audiovisual"></div>
-<div><label for="format">Formato</label><select id="format" name="format"><option value="9:16">9:16 — Reels / Stories</option><option value="16:9">16:9 — Aftermovie</option><option value="1:1">1:1 — Quadrado</option><option value="4:5">4:5 — Feed</option></select></div>
-<div><label for="duration">Duração (segundos)</label><input type="number" id="duration" name="duration" value="30" min="5" max="180" required></div>
-<div class="full"><label for="look">Color grading</label><select id="look" name="look"><option>Cinematic Contrast</option><option>Natural</option><option>Dark Premium</option><option>Warm Cinema</option><option>Film Look</option><option>Low Light Recovery</option><option>Neon Night</option><option>Teal &amp; Orange</option><option>Preto e branco</option></select></div>
-<div class="full"><label for="prompt">Direção criativa</label><textarea id="prompt" name="prompt" maxlength="6000" placeholder="Crie uma edição valorizando os equipamentos e o profissionalismo da equipe."></textarea></div>
-<div class="full"><label class="check"><input type="checkbox" name="overlay" checked> Aplicar título de abertura com identidade CENA básica</label><label class="check"><input type="checkbox" name="use_ai"> Usar IA configurada para roteiro e cortes (envia briefing, nomes e metadados dos arquivos ao provedor; não envia filmagens)</label></div>
-<div class="full auto" id="autoBox"><h3>Edição automática</h3><div class="small">Os agentes CENA analisam, montam, tratam cor, aplicam textos, sons e marca, renderizam e revisam. Cada etapa mostra o que realmente foi feito.</div>
-<div class="fields" style="margin-top:12px"><div><label for="autoMode">Modo de produção</label><select id="autoMode"><option value="cinematic">CENA Cinematic — aftermovie, shows, estruturas</option><option value="commercial">CENA Commercial — anúncios, institucional</option><option value="social">CENA Social — reels, stories, teasers</option></select></div>
-<div><label for="autoBrand">Identidade visual</label><select id="autoBrand"><option value="">CENA padrão</option></select></div>
-<div><label for="autoHeadline">Título de abertura (opcional)</label><input id="autoHeadline" maxlength="80" placeholder="Ex.: Festival de Verão 2026"></div>
-<div><label for="autoCta">Chamada final (opcional)</label><input id="autoCta" maxlength="80" placeholder="Ex.: Fale com a CENA"></div>
-<div><label for="autoRender">Resultado</label><select id="autoRender"><option value="preview">Prévia para revisão (rápido)</option><option value="export">Exportação final 1080p</option></select></div>
-<div><label class="check" style="margin-top:24px"><input type="checkbox" id="autoVision"> Enviar quadros ao modelo Vision (OmniRoute) para reconhecer equipamentos e estruturas</label></div>
-<div class="full"><label class="check"><input type="checkbox" id="autoTextAi"> Usar IA (OmniRoute) para roteiro e cortes — envia briefing, nomes e metadados dos arquivos. Sem esta opção, a montagem é local.</label></div></div></div>
-<div class="full"><button id="autoCreate" type="button" class="hero">▶ Criar vídeo automaticamente</button>
-<button id="upload" type="submit" class="secondary">Só criar o projeto</button><progress id="uploadProgress" max="100" value="0" hidden></progress><p id="message" role="status"></p></div>
-</div></form></section>
-<section id="projects"><h2>Meus projetos</h2><div id="list" aria-live="polite"><div class="empty">Carregando projetos…</div></div></section></div>
-<footer>Renderização local FFmpeg · Prévia em resolução reduzida · Exportação Full HD · Originais preservados</footer></main>
+.prod { display: grid; grid-template-columns: minmax(360px, 440px) 1fr; gap: 28px; align-items: start; }
+.composer { background: var(--graphite-2); border: 1px solid var(--line-soft); border-radius: var(--radius-m); }
+.composer h2 { font-size: var(--t-l); font-weight: 800; letter-spacing: -0.025em; margin: 0; padding: 20px 22px 4px; }
+.composer > p { margin: 0; padding: 0 22px 8px; font-size: var(--t-s); }
+.step { display: grid; grid-template-columns: 26px 1fr; gap: 12px; padding: 16px 22px; border-top: 1px solid var(--line-soft); }
+.step > b { width: 22px; height: 22px; border-radius: 50%; border: 1px solid var(--line); display: grid; place-items: center;
+  font-size: var(--t-xs); font-weight: 700; color: var(--muted); margin-top: 1px; }
+.step h3 { font-size: var(--t-s); font-weight: 700; margin: 0 0 10px; }
+.step .row { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-top: 10px; }
+.drop { border: 1px dashed #4a4e57; border-radius: var(--radius-s); padding: 16px; text-align: center; cursor: pointer; background: #121316; }
+.drop:hover, .drop.over { border-color: var(--tally); }
+.drop strong { display: block; font-size: var(--t-s); }
+.drop span { font-size: var(--t-xs); color: var(--muted); font-weight: 400; }
+.drop strong { color: var(--white); font-weight: 600; margin-bottom: 2px; }
+.drop input { position: absolute; width: 1px; height: 1px; opacity: 0; }
+.files { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+.files span { font-size: var(--t-xs); color: #c9cbd1; background: var(--raise); border-radius: 4px; padding: 2px 7px; max-width: 180px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.modes { display: grid; gap: 8px; }
+.mode { display: grid; grid-template-columns: 1fr auto; gap: 2px 10px; padding: 11px 12px; border: 1px solid var(--line); border-radius: var(--radius-s); cursor: pointer; background: #121316; }
+.mode input { position: absolute; opacity: 0; }
+.mode strong { font-size: var(--t-s); }
+.mode span { grid-column: 1; font-size: var(--t-xs); color: var(--muted); font-weight: 400; }
+.mode strong { font-weight: 700; color: var(--white); }
+.mode:has(input:checked) { border-color: var(--tally); background: #1c1215; }
+.mode:has(input:focus-visible) { outline: 2px solid var(--tally); outline-offset: 2px; }
+.formats { display: flex; gap: 8px; }
+.fmt { margin: 0; flex: 1; display: grid; justify-items: center; gap: 6px; padding: 10px 4px 8px; border: 1px solid var(--line); border-radius: var(--radius-s); cursor: pointer; background: #121316; font-size: var(--t-xs); color: #c9cbd1; }
+.fmt input { position: absolute; opacity: 0; }
+.fmt i { display: block; border: 1.5px solid currentColor; border-radius: 2px; }
+.fmt:has(input:checked) { border-color: var(--tally); color: #fff; }
+.fmt:has(input:focus-visible) { outline: 2px solid var(--tally); outline-offset: 2px; }
+details.more { margin-top: 10px; } details.more summary { cursor: pointer; color: var(--muted); font-size: var(--t-xs); font-weight: 600; }
+details.more .row { margin-top: 10px; }
+.go { padding: 18px 22px 20px; border-top: 1px solid var(--line-soft); display: grid; gap: 10px; }
+.go .big { width: 100%; }
+.go .ghost { justify-self: center; height: auto; padding: 4px 8px; border: 0; color: var(--muted); font-weight: 500; }
+.go .ghost:hover { background: none; color: var(--white); }
+#message { margin: 0; font-size: var(--t-xs); min-height: 1em; }
+
+.gal-head { display: flex; align-items: baseline; justify-content: space-between; margin: 2px 0 14px; }
+.gal-head h2 { font-size: var(--t-l); font-weight: 800; letter-spacing: -0.025em; margin: 0; }
+.gal-head span { color: var(--muted); font-size: var(--t-xs); }
+.gallery { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 18px 16px; }
+.card { text-decoration: none; display: block; }
+.poster { position: relative; aspect-ratio: 4 / 5; border-radius: var(--radius-m); overflow: hidden; background: var(--stage); border: 1px solid var(--line-soft); }
+.poster img { width: 100%; height: 100%; object-fit: cover; display: block; transition: transform .25s ease; }
+.card:hover .poster img { transform: scale(1.025); }
+.card:hover .poster { border-color: #454952; }
+.poster .bar { position: absolute; left: 0; right: 0; bottom: 0; height: 3px; background: rgba(255,255,255,.12); }
+.poster .bar b { display: block; height: 100%; background: var(--tally); }
+.poster .fmtbadge { position: absolute; top: 8px; left: 8px; font-size: 11px; font-weight: 700; padding: 2px 6px; border-radius: 4px; background: rgba(0,0,0,.6); }
+.card h3 { font-size: var(--t-s); font-weight: 700; margin: 10px 0 3px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.card .line { display: flex; justify-content: space-between; gap: 8px; font-size: var(--t-xs); color: var(--muted); }
+.empty { border: 1px dashed var(--line); border-radius: var(--radius-m); padding: 48px 24px; text-align: center; color: var(--muted); }
+@media (max-width: 1100px) { .prod { grid-template-columns: 1fr; } .composer { position: static; } }
+</style>
+{% endblock %}
+{% block content %}
+<div class="prod">
+<form class="composer" id="form" novalidate>
+  <h2>Novo vídeo</h2>
+  <p>Envie as filmagens, diga o que o vídeo precisa mostrar e a CENA monta, trata e finaliza.</p>
+
+  <section class="step"><b>1</b><div>
+    <h3>Filmagens</h3>
+    <label class="drop" id="drop" for="videos"><strong>Arraste os vídeos aqui ou clique para escolher</strong>
+      <span>MP4, MOV, MKV, WebM ou M4V, até 60 arquivos</span>
+      <input type="file" id="videos" name="videos" accept=".mp4,.mov,.mkv,.webm,.m4v" multiple required></label>
+    <div class="files" id="fileList"></div>
+    <div class="row">
+      <div class="full" style="grid-column:1/-1"><label for="music">Trilha (opcional, os cortes seguem a batida)</label><input type="file" id="music" name="music" accept=".mp3,.wav,.m4a,.aac,.flac,.ogg"></div>
+    </div>
+  </div></section>
+
+  <section class="step"><b>2</b><div>
+    <h3>Direção</h3>
+    <label for="name">Nome do projeto</label>
+    <input id="name" name="name" required maxlength="120" placeholder="Aftermovie Festival de Verão">
+    <div style="margin-top:10px"><label for="prompt">O que o vídeo precisa mostrar</label>
+    <textarea id="prompt" name="prompt" maxlength="6000" placeholder="Valorizar a estrutura de palco, o painel de LED e a energia do público."></textarea></div>
+  </div></section>
+
+  <section class="step"><b>3</b><div>
+    <h3>Estilo</h3>
+    <div class="modes" role="radiogroup" aria-label="Modo de produção">
+      <label class="mode"><input type="radio" name="autoMode" value="cinematic" checked><strong>Cinematic</strong><span>Aftermovies, shows, estruturas. Movimento, contraste, transições amplas.</span></label>
+      <label class="mode"><input type="radio" name="autoMode" value="commercial"><strong>Commercial</strong><span>Anúncios e institucional. Narrativa clara e chamada para ação.</span></label>
+      <label class="mode"><input type="radio" name="autoMode" value="social"><strong>Social</strong><span>Reels e stories. Ritmo rápido, cortes na batida, texto grande.</span></label>
+    </div>
+    <div class="row" style="grid-template-columns:1fr">
+      <div><label>Formato</label><div class="formats" role="radiogroup" aria-label="Formato">
+        <label class="fmt"><input type="radio" name="format" value="9:16" checked><i style="width:11px;height:19px"></i>9:16</label>
+        <label class="fmt"><input type="radio" name="format" value="4:5"><i style="width:15px;height:19px"></i>4:5</label>
+        <label class="fmt"><input type="radio" name="format" value="1:1"><i style="width:17px;height:17px"></i>1:1</label>
+        <label class="fmt"><input type="radio" name="format" value="16:9"><i style="width:24px;height:14px"></i>16:9</label>
+      </div></div>
+    </div>
+    <div class="row">
+      <div><label for="duration">Duração (segundos)</label><input type="number" id="duration" name="duration" value="30" min="5" max="180" required></div>
+      <div><label for="autoRender">Entregar</label><select id="autoRender"><option value="preview">Prévia para aprovar</option><option value="export">Vídeo final em alta</option></select></div>
+    </div>
+    <details class="more"><summary>Ajustes manuais</summary>
+      <div class="row">
+        <div><label for="look">Cor</label><select id="look" name="look"><option value="">Automática (CENA Colorist)</option><option>Cinematic Contrast</option><option>Natural</option><option>Dark Premium</option><option>Warm Cinema</option><option>Film Look</option><option>Low Light Recovery</option><option>Neon Night</option><option>Teal &amp; Orange</option><option>Preto e branco</option></select></div>
+        <div><label for="theme">Tema</label><input id="theme" name="theme" placeholder="Estrutura audiovisual"></div>
+      </div>
+      <div class="row"><div class="full" style="grid-column:1/-1"><label class="check"><input type="checkbox" name="overlay" checked> Título de abertura simples quando não houver abertura animada</label></div></div>
+    </details>
+  </div></section>
+
+  <section class="step"><b>4</b><div>
+    <h3>Marca e mensagem</h3>
+    <label for="autoBrand">Identidade visual</label>
+    <select id="autoBrand"><option value="">CENA (padrão)</option></select>
+    <div class="row">
+      <div><label for="autoHeadline">Título de abertura</label><input id="autoHeadline" maxlength="80" placeholder="Festival de Verão 2026"></div>
+      <div><label for="autoCta">Chamada final</label><input id="autoCta" maxlength="80" placeholder="Fale com a CENA"></div>
+    </div>
+    <div style="margin-top:12px;display:grid;gap:8px">
+      <label class="check"><input type="checkbox" id="autoTextAi" checked> Usar IA para roteiro, cortes e direção criativa (envia o briefing e os metadados ao OmniRoute)</label>
+      <label class="check"><input type="checkbox" id="autoVision" checked> Mostrar quadros à IA para reconhecer palco, LED e equipamentos</label>
+    </div>
+  </div></section>
+
+  <div class="go">
+    <button type="button" id="autoCreate" class="primary big">Criar vídeo automaticamente</button>
+    <progress id="uploadProgress" max="100" value="0" hidden></progress>
+    <p id="message" role="status"></p>
+    <button type="submit" id="upload" class="ghost">Só enviar as filmagens, sem criar agora</button>
+  </div>
+  <input type="hidden" name="style" id="style" value="Cinematográfico">
+</form>
+
+<section aria-labelledby="galTitle">
+  <div class="gal-head"><h2 id="galTitle">Projetos</h2><span id="galCount"></span></div>
+  <div class="gallery" id="list" aria-live="polite"></div>
+</section>
+</div>
+{% endblock %}
+{% block scripts %}
 <script>
 const csrf=document.querySelector('meta[name=csrf]').content;
 const $=id=>document.getElementById(id);
-const ICON={done:'✓',fallback:'≈',skipped:'–',error:'✕',running:'●',pending:'○'};
-const statuses={uploaded:'Arquivos recebidos',queued:'Na fila',analyzing:'Analisando',planned:'Roteiro pronto',rendering:'Renderizando',preview_ready:'Prévia pronta',ready:'Exportado',error:'Falha'};
+const MODE={cinematic:'Cinematic',commercial:'Commercial',social:'Social'};
+const STYLE_FOR={cinematic:'Cinematográfico',commercial:'Comercial Ads',social:'High Energy'};
 const busy=p=>['queued','analyzing','rendering'].includes(p.status);
-function node(tag,txt,cls){const e=document.createElement(tag);if(txt!==undefined)e.textContent=txt;if(cls)e.className=cls;return e}
-function action(p,mode,label){const b=node('button',label,'secondary');b.disabled=busy(p)||(mode!=='plan'&&!p.plan);b.onclick=async()=>{b.disabled=true;try{const r=await fetch('/api/projects/'+p.id+'/'+mode,{method:'POST',headers:{'X-Studio-CSRF':csrf}});if(!r.ok)throw Error('Falha ao iniciar tarefa ('+r.status+')');await refresh()}catch(e){alert(e.message);b.disabled=false}};return b}
-function link(url,label){const a=node('a',label,'btn secondary');a.href=url;return a}
+function el(tag,cls,text){const e=document.createElement(tag);if(cls)e.className=cls;if(text!==undefined)e.textContent=text;return e}
+function tc(s){s=Math.max(0,Math.round(s||0));return Math.floor(s/60)+':'+String(s%60).padStart(2,'0')}
+function statusOf(p){
+  const r=p.auto_run||{};
+  if(busy(p))return['live',{queued:'Na fila',analyzing:'Analisando',rendering:'Renderizando'}[p.status]];
+  if(r.status==='awaiting_motion')return['live','Abertura em produção'];
+  if(p.status==='error')return['err','Falhou'];
+  if(p.export_available)return['ready','Vídeo final pronto'];
+  if(p.preview_available)return['ready','Prévia pronta'];
+  if(p.plan)return['idle','Roteiro pronto'];
+  return['idle','Filmagens recebidas'];
+}
+function mode(){return document.querySelector('input[name=autoMode]:checked').value}
+
+/* Files */
+const drop=$('drop');
+function showFiles(){const l=$('fileList');l.replaceChildren();for(const f of $('videos').files)l.append(el('span',null,f.name))}
+$('videos').addEventListener('change',showFiles);
+['dragenter','dragover'].forEach(ev=>drop.addEventListener(ev,e=>{e.preventDefault();drop.classList.add('over')}));
+['dragleave','drop'].forEach(ev=>drop.addEventListener(ev,e=>{e.preventDefault();drop.classList.remove('over')}));
+drop.addEventListener('drop',e=>{if(e.dataTransfer.files.length){$('videos').files=e.dataTransfer.files;showFiles()}});
+
+/* Brands */
+fetch('/api/studio/library').then(r=>r.ok?r.json():null).then(l=>{if(!l)return;for(const b of l.brands){const o=el('option',null,b.name);o.value=b.id;$('autoBrand').append(o)}}).catch(()=>{});
+
+/* Gallery */
 let signature='';
-async function refresh(){try{const r=await fetch('/api/projects');if(!r.ok)throw Error('Falha ao carregar projetos');const ps=await r.json();$('total').textContent=ps.length;$('active').textContent=ps.filter(busy).length;$('done').textContent=ps.filter(p=>p.export_available).length;const next=JSON.stringify(ps);if(next===signature)return;signature=next;const list=$('list');list.replaceChildren();if(!ps.length){list.append(node('div','Nenhum projeto. Importe suas primeiras filmagens.','empty'));return}for(const p of ps){const card=node('article',undefined,'project');card.append(node('h3',p.name),node('div',(p.auto_request?({cinematic:'CENA Cinematic',commercial:'CENA Commercial',social:'CENA Social'}[p.auto_request.mode]):p.style)+' · '+p.format+' · '+p.media.length+' arquivos','small'),node('div',statuses[p.status]||p.status,'status'));const bar=node('progress');bar.max=100;bar.value=p.progress;card.append(bar);if(p.warning)card.append(node('p',p.warning,'warning'));if(p.error)card.append(node('p',p.error,'error'));if(p.plan){const d=node('details');d.append(node('summary','Roteiro '+(p.plan_source||'')+' · '+p.plan.duracao+' s'),node('pre',p.plan.roteiro+'\n\n'+p.plan.cortes.map((c,i)=>(i+1)+'. '+(p.media.find(m=>m.id===c.arquivo)?.name||c.arquivo)+' | '+c.inicio+' s → '+c.duracao+' s').join('\n')));card.append(d)}if(p.auto_run&&p.auto_run.steps&&p.auto_run.steps.length){const ul=node('ul',undefined,'steps');for(const st of p.auto_run.steps){const li=node('li');li.append(node('span',ICON[st.status]||'?','st-'+st.status),node('b',st.label),node('span',st.summary||(st.status==='pending'?'aguardando':st.status==='running'?'em execução…':'')));ul.append(li)}card.append(node('div','Criação automática · '+({queued:'na fila',running:'em execução',done:'concluída',awaiting_motion:'vídeo aprovado · aguardando abertura HyperFrames',partial:'concluída sem abertura HyperFrames',motion_failed:'concluída · abertura HyperFrames falhou',rejected:'reprovada no controle de qualidade (versão anterior mantida)',superseded:'substituída',error:'falhou'}[p.auto_run.status]||p.auto_run.status),'small'),ul)}else if(p.auto_run&&p.auto_run.status==='queued'){card.append(node('div','Criação automática na fila','small'))}
-const actions=node('div',undefined,'actions');if(busy(p)){const cb=node('button','Cancelar','secondary');cb.onclick=async()=>{cb.disabled=true;try{const r=await fetch('/api/projects/'+p.id+'/cancel',{method:'POST',headers:{'X-Studio-CSRF':csrf}});if(!r.ok)throw Error('Não foi possível cancelar ('+r.status+')');await refresh()}catch(e){alert(e.message);cb.disabled=false}};actions.append(cb)}const ab=node('button','Criar automaticamente');ab.disabled=busy(p);ab.onclick=async()=>{ab.disabled=true;try{await startAuto(p.id)}catch(e){alert(e.message);ab.disabled=false}};actions.append(ab);actions.append(action(p,'plan','Gerar roteiro'),action(p,'preview','Gerar prévia'),action(p,'export','Exportar MP4'));if(p.plan)actions.append(link('/api/projects/'+p.id+'/plan.json','Plano JSON'));const dl=p.deliverable||{};if(p.export_available)actions.append(link('/api/projects/'+p.id+'/media/export',dl.export?'Baixar vídeo final (com abertura)':'Baixar vídeo'));if(dl.preview||dl.export)card.append(node('div','✓ Abertura HyperFrames aplicada e aprovada no vídeo '+(dl.export?'final':'de prévia'),'small'));if(p.plan)actions.append(link('/creative?project='+p.id,'Revisar'));for(const k of ['preview','export'])if(p[k+'_candidate'])actions.append(link('/api/projects/'+p.id+'/media/'+k+'-candidate','Ver vídeo reprovado'));card.append(actions);if(p.preview_available){const v=node('video');v.controls=true;v.preload='none';v.src='/api/projects/'+p.id+'/media/preview';card.append(v)}list.append(card)}}catch(e){$('list').replaceChildren(node('p',e.message,'error'))}}
-async function startAuto(id){const body={mode:$('autoMode').value,brand:$('autoBrand').value,headline:$('autoHeadline').value,cta:$('autoCta').value,render:$('autoRender').value,consent_vision:$('autoVision').checked,consent_text_ai:$('autoTextAi').checked};const r=await fetch('/api/auto/'+id,{method:'POST',headers:{'X-Studio-CSRF':csrf,'Content-Type':'application/json'},body:JSON.stringify(body)});if(!r.ok)throw Error('Falha ao iniciar criação automática ('+r.status+')');await refresh()}
-fetch('/api/studio/library').then(r=>r.ok?r.json():null).then(l=>{if(!l)return;for(const b of l.brands){const o=node('option',b.name);o.value=b.id;$('autoBrand').append(o)}}).catch(()=>{});
-let autoAfterUpload=false;$('autoCreate').onclick=()=>{const f=$('form');if(!f.reportValidity())return;autoAfterUpload=true;f.requestSubmit()};
-$('form').addEventListener('submit',e=>{e.preventDefault();const auto=autoAfterUpload;autoAfterUpload=false;const b=$('upload'),bar=$('uploadProgress'),msg=$('message');$('autoCreate').disabled=true;b.disabled=true;bar.hidden=false;bar.value=0;msg.textContent='Enviando arquivos…';const xhr=new XMLHttpRequest();xhr.open('POST','/api/projects');xhr.setRequestHeader('X-Studio-CSRF',csrf);xhr.upload.onprogress=ev=>{if(ev.lengthComputable)bar.value=100*ev.loaded/ev.total};xhr.onload=async()=>{b.disabled=false;$('autoCreate').disabled=false;if(xhr.status===201){const pr=JSON.parse(xhr.responseText);if(auto){try{await startAuto(pr.id);msg.textContent='Projeto criado. Criação automática iniciada — acompanhe as etapas em Meus projetos.'}catch(err){msg.textContent='Projeto criado, mas a criação automática não iniciou: '+err.message}}else{msg.textContent='Projeto criado. Clique em Criar automaticamente ou Gerar roteiro.'}e.target.reset();refresh()}else{msg.textContent='Falha no upload ('+xhr.status+'). Verifique formatos, limite de tamanho e espaço.'}};xhr.onerror=()=>{b.disabled=false;$('autoCreate').disabled=false;msg.textContent='Erro de conexão durante o upload.'};xhr.send(new FormData(e.target))});
-refresh();setInterval(refresh,2500);
-</script></body></html>
+async function refresh(){
+  try{
+    const r=await fetch('/api/projects');if(!r.ok)throw Error('Não foi possível carregar os projetos ('+r.status+').');
+    const ps=await r.json();
+    $('galCount').textContent=ps.length?(ps.length+(ps.length>1?' projetos':' projeto')):'';
+    const sig=JSON.stringify(ps.map(p=>[p.id,p.status,p.progress,p.preview_available,p.export_available,(p.auto_run||{}).status,p.name]));
+    if(sig===signature)return;signature=sig;
+    const list=$('list');list.replaceChildren();
+    if(!ps.length){list.append(el('div','empty','Nenhum projeto ainda. Envie suas filmagens ao lado para criar o primeiro vídeo.'));return}
+    for(const p of ps){
+      const a=el('a','card');a.href='/project/'+p.id;
+      const poster=el('div','poster');const img=new Image();img.loading='lazy';img.alt='';img.src='/api/projects/'+p.id+'/thumb.jpg?s='+encodeURIComponent(p.status+(p.progress||0)+(p.export_available?'e':'')+(p.preview_available?'p':''));
+      img.onerror=()=>img.remove();poster.append(img,el('span','fmtbadge',p.format));
+      if(busy(p)){const bar=el('div','bar');const b=el('b');b.style.width=(p.progress||0)+'%';bar.append(b);poster.append(bar)}
+      const [cls,txt]=statusOf(p);const st=el('span','status '+cls);st.append(el('i'),document.createTextNode(txt));
+      const line=el('div','line');line.append(st,el('span','tc',tc((p.plan||{}).duracao||p.duration)));
+      a.append(poster,el('h3',null,p.name),line);
+      list.append(a);
+    }
+  }catch(e){$('list').replaceChildren(el('p','error',e.message))}
+}
+
+/* Create */
+async function startAuto(id){
+  const body={mode:mode(),brand:$('autoBrand').value,headline:$('autoHeadline').value,cta:$('autoCta').value,render:$('autoRender').value,
+              consent_vision:$('autoVision').checked,consent_text_ai:$('autoTextAi').checked,look:$('look').value};
+  const r=await fetch('/api/auto/'+id,{method:'POST',headers:{'X-Studio-CSRF':csrf,'Content-Type':'application/json'},body:JSON.stringify(body)});
+  if(!r.ok)throw Error('A criação automática não começou ('+r.status+').');
+}
+function send(auto){
+  const f=$('form'),msg=$('message'),bar=$('uploadProgress');
+  if(!$('videos').files.length){msg.className='error';msg.textContent='Escolha pelo menos um vídeo.';return}
+  if(!$('name').value.trim()){$('name').value=$('videos').files[0].name.replace(/\.[^.]+$/,'')}
+  if(!f.reportValidity())return;
+  $('style').value=STYLE_FOR[mode()];
+  const data=new FormData(f);if(!$('look').value)data.set('look',mode()==='commercial'?'Natural':'Cinematic Contrast');
+  $('autoCreate').disabled=$('upload').disabled=true;bar.hidden=false;bar.value=0;msg.className='';msg.textContent='Enviando filmagens…';
+  const x=new XMLHttpRequest();x.open('POST','/api/projects');x.setRequestHeader('X-Studio-CSRF',csrf);
+  x.upload.onprogress=e=>{if(e.lengthComputable)bar.value=100*e.loaded/e.total};
+  x.onload=async()=>{
+    $('autoCreate').disabled=$('upload').disabled=false;bar.hidden=true;
+    if(x.status!==201){msg.className='error';msg.textContent='O envio falhou ('+x.status+'). Confira formatos, tamanho e espaço em disco.';return}
+    const p=JSON.parse(x.responseText);
+    if(auto){try{await startAuto(p.id);location.href='/project/'+p.id;return}catch(e){msg.className='error';msg.textContent=e.message}}
+    else{msg.textContent='Filmagens enviadas. Abra o projeto para criar quando quiser.'}
+    f.reset();showFiles();refresh();
+  };
+  x.onerror=()=>{$('autoCreate').disabled=$('upload').disabled=false;msg.className='error';msg.textContent='A conexão caiu durante o envio. Tente de novo.'};
+  x.send(data);
+}
+$('autoCreate').addEventListener('click',()=>send(true));
+$('form').addEventListener('submit',e=>{e.preventDefault();send(false)});
+refresh();setInterval(refresh,3000);
+</script>
+{% endblock %}

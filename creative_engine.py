@@ -18,6 +18,9 @@ MOTIONS = {"static", "push_in", "pull_out", "pan_left", "pan_right", "punch"}
 TRANSITIONS = {"cut", "fade", "fadeblack", "fadewhite", "dissolve", "smoothleft", "smoothright", "smoothup",
                "slideleft", "slideup", "circleopen", "zoomin", "pixelize", "wipeleft", "radial", "hblur"}
 TEXT_ANIMS = {"rise", "slide", "pop"}
+PT = {"fade": "fusão", "fadeblack": "fusão no preto", "fadewhite": "flash branco", "dissolve": "dissolve",
+      "smoothleft": "deslize", "smoothright": "deslize", "smoothup": "deslize", "slideleft": "empurrar", "slideup": "empurrar",
+      "circleopen": "íris", "zoomin": "zoom", "pixelize": "pixelização", "wipeleft": "cortina", "radial": "radial", "hblur": "desfoque"}
 
 GRAMMAR = {
     "cinematic": {
@@ -139,7 +142,7 @@ def describe(plan):
     trans = [c["transicao"] for c in cuts[:-1] if c.get("transicao") != "cut"]
     moves = [c["movimento"] for c in cuts if c.get("movimento") != "static"]
     slow = sum(1 for c in cuts if c.get("velocidade") == 0.5)
-    parts = [f"{len(moves)} movimentos de câmera", f"{len(trans)} transições ({', '.join(sorted(set(trans)))})" if trans else "cortes secos"]
+    parts = [f"{len(moves)} movimentos de câmera", f"{len(trans)} transições ({', '.join(sorted({PT.get(x, x) for x in trans}))})" if trans else "cortes secos"]
     if slow: parts.append(f"{slow} câmera(s) lenta(s)")
     if plan.get("tratamento", {}).get("bpm"): parts.append(f"cortes na batida a {plan['tratamento']['bpm']} BPM")
     return ", ".join(parts)

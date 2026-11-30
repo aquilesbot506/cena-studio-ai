@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.6.0 — Creative Engine e nova interface
+- CENA Creative Engine: cada corte recebe tratamento — movimento de câmera (aproximação, afastamento, panorâmicas, impacto), transição para o próximo (dissolve, fusão no preto, flash branco, íris, zoom, deslizes…), câmera lenta real quando a filmagem tem 48 fps ou mais, e texto cinético (sobe, desliza, pop) em Inter. Acabamento por modo (letterbox, vinheta, grão) e cartela final com logo/nome da marca e chamada.
+- CENA Music: análise de andamento e batidas da trilha (Python puro, sem AVX); o Editor corta na batida e as transições grandes caem nos pontos fortes. Trilha com fade e limitador.
+- O Director propõe conceito, gancho e tratamento por corte (vocabulário validado); sem IA, cada modo tem sua própria gramática visual, sem repetir movimentos em sequência.
+- Novos looks: Neon Night (palco/LED à noite) e Teal & Orange.
+- Interface redesenhada: design system único (grafite, vermelho CENA como luz de "ao vivo", Inter servida pelo próprio servidor), navegação lateral, status vivo da fila/worker/IA, compositor "Novo vídeo" em etapas com modos e formatos visuais, galeria com pôsteres, página do projeto com player, tira de montagem (miniatura por corte, transições, batidas, cursor sincronizado) e o relatório de cada agente. Demais estúdios migrados para o mesmo shell.
+
 ## 0.5.1 — Production Stability
 - Fila persistente em SQLite (WAL): tarefas enfileiradas sobrevivem a reinícios; a que estava em execução é retomada uma vez e só então marcada como falha. Testado com SIGKILL no meio de uma exportação (tests/restart_test.py).
 - Reserva do worker com token de fencing (lease_token, lease_until): heartbeat, resultado e erro exigem a reserva vigente; reservas vencidas são encerradas e liberam o processador.

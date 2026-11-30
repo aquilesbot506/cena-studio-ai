@@ -1,13 +1,24 @@
-<!doctype html>
-<html lang="pt-BR"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="csrf" content="{{ csrf }}"><title>Sistema — CENA Studio AI</title>
-<style>
-:root{color-scheme:dark;--bg:#0d0e10;--panel:#17181c;--line:#2b2d34;--red:#e53945;--muted:#9b9da6;--ok:#4cc38a;--warn:#e6b86b}*{box-sizing:border-box}body{margin:0;background:var(--bg);color:#f5f5f7;font:14px system-ui,sans-serif}aside{position:fixed;inset:0 auto 0 0;width:220px;background:#121316;border-right:1px solid var(--line);padding:28px 18px}.logo{font-size:25px;font-weight:900;letter-spacing:-1.4px;color:var(--red)}.logo span{color:white;font-size:14px;letter-spacing:0}nav{margin-top:34px}nav a{display:block;padding:12px;color:#c0c1c8;text-decoration:none;border-radius:7px}nav a.active{background:#352024;color:white}main{margin-left:220px;padding:34px;max-width:1400px}h1{font-size:28px;margin:0;letter-spacing:-.8px}p{color:var(--muted)}.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(260px,1fr));gap:14px;margin-top:22px}.card{background:var(--panel);border:1px solid var(--line);border-radius:11px;padding:18px}.card h2{font-size:12px;letter-spacing:1.5px;text-transform:uppercase;color:var(--muted);margin:0 0 12px}.big{font-size:24px;font-weight:700}.row{display:flex;justify-content:space-between;gap:10px;padding:5px 0;border-top:1px solid #222329;font-size:13px}.row span:first-child{color:var(--muted)}.dot{display:inline-block;width:9px;height:9px;border-radius:50%;margin-right:7px;background:var(--muted)}.dot.ok{background:var(--ok)}.dot.bad{background:var(--red)}.dot.warn{background:var(--warn)}button{border:0;background:#d52f3b;color:white;font:600 13px system-ui;padding:10px 14px;border-radius:7px;cursor:pointer}.secondary{background:#26282f;border:1px solid #3c3e45}.err{color:#ff8790}@media(max-width:660px){aside{position:static;width:auto}nav{display:flex;overflow:auto}main{margin:0;padding:18px}}
-</style></head><body>
-<aside><div class="logo">CENA <span>STUDIO AI</span></div><nav><a href="/">Estúdio criativo</a><a href="/studio">Motion &amp; Brand Studio</a><a href="/creative">Creative Director</a><a href="/sound">Sound &amp; Text Studio</a><a href="/intelligence">Creative Intelligence</a><a class="active" href="/system">Sistema</a></nav></aside>
-<main><h1>Sistema e diagnóstico</h1><p>Estado real do servidor, fila, disco, OmniRoute e worker HyperFrames. Nenhuma credencial é exibida.</p>
+{% extends "base.html" %}
+{% block title %}Sistema — CENA Studio AI{% endblock %}
+{% block heading %}Sistema{% endblock %}
+{% block head %}<style>
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(260px,1fr));gap:14px;margin-top:22px}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:11px;padding:18px}
+.card h2{font-size:var(--t-s);font-weight:600;color:var(--muted);margin:0 0 10px}
+.big{font-size:var(--t-xl);font-weight:800;letter-spacing:-.02em;line-height:1.2;margin-bottom:8px;display:flex;align-items:center;gap:8px}
+.row{display:flex;justify-content:space-between;gap:10px;padding:5px 0;border-top:1px solid #222329;font-size:13px}
+.row span:first-child{color:var(--muted)}
+.dot{display:inline-block;width:9px;height:9px;border-radius:50%;margin-right:7px;background:var(--muted)}
+.dot.ok{background:var(--ok)}
+.dot.bad{background:var(--red)}
+.dot.warn{background:var(--warn)}
+.err{color:#ff8790}
+.page>p:first-child{margin-top:0}
+</style>{% endblock %}
+{% block content %}<p>Estado real do servidor, fila, disco, OmniRoute e worker HyperFrames. Nenhuma credencial é exibida.</p>
 <div><button id="refresh" class="secondary">Atualizar</button> <button id="probe">Testar OmniRoute</button> <span id="msg"></span></div>
-<div class="grid" id="grid"></div></main>
-<script>
+<div class="grid" id="grid"></div>{% endblock %}
+{% block scripts %}<script>
 const $=id=>document.getElementById(id);
 const gb=b=>b==null?'—':b<1024**3?Math.round(b/1024**2)+' MB':(b/1024**3).toFixed(1)+' GB';
 function el(t,c,x){const e=document.createElement(t);if(c)e.className=c;if(x!==undefined)e.textContent=x;return e}
@@ -19,7 +30,7 @@ g.append(card('FFmpeg',d.ffmpeg.ok?'ok':'bad',d.ffmpeg.ok?'Operacional':'Indispo
 g.append(card('CPU',d.cpu.avx?'ok':'warn',d.cpu.cores+' núcleos',[['Modelo',d.cpu.model||'—'],['AVX / AVX2',(d.cpu.avx?'sim':'não')+' / '+(d.cpu.avx2?'sim':'não')],['Limite container',d.cpu.cgroup_cpu_limit??'—'],['Load',d.cpu.load.join(' · ')]]));
 g.append(card('Memória','ok',gb(d.memory.container_used)+' em uso',[['Limite container',gb(d.memory.container_limit)],['Host disponível',gb(d.memory.host_available)],['Host total',gb(d.memory.host_total)]]));
 g.append(card('Disco de dados',freePct<10?'bad':freePct<20?'warn':'ok',gb(d.disk.free)+' livres',[['Total',gb(d.disk.total)],['Caminho',d.disk.path]]));
-g.append(card('Projetos','ok',d.projects.total,Object.entries(d.projects.by_status)));
+const ST={uploaded:'Filmagens recebidas',queued:'Na fila',analyzing:'Analisando',planned:'Roteiro pronto',rendering:'Renderizando',preview_ready:'Prévia pronta',ready:'Vídeo final pronto',error:'Falhou'};g.append(card('Projetos','ok',d.projects.total,Object.entries(d.projects.by_status).map(([k,v])=>[ST[k]||k,v])));
 const ai=d.ai;const aiState=!ai.gateway_configured?'bad':ai.reachable===false?'bad':ai.reachable?'ok':'warn';
 const aiRows=[['Host',ai.host||'—'],['Chave',ai.has_key?'configurada':'ausente'],['Director',ai.models.director||'—'],['Vision',ai.models.vision||'—']];
 if(ai.reachable!==undefined)aiRows.push(['Latência',ai.latency_ms+' ms'],['Modelos',ai.model_count??'—']);if(ai.error)aiRows.push(['Erro',ai.error]);
@@ -28,4 +39,4 @@ const w=d.motion_worker;g.append(card('Worker HyperFrames',w.online?'ok':'warn',
 $('msg').textContent='';cleanupCard();}catch(e){$('msg').className='err';$('msg').textContent='Falha: '+e.message}}
 async function cleanupCard(){try{const c=await (await fetch('/api/system/cleanup')).json();const rows=c.reasons.map(r=>[r.motivo,r.itens+' · '+gb(r.bytes)]);const card_=card('Limpeza',c.items?'warn':'ok',c.items?gb(c.bytes)+' recuperáveis':'Nada a limpar',rows.length?rows:[['Originais, planos e vídeos atuais','sempre preservados']]);if(c.items){const b=el('button',null,'Limpar arquivos gerados sem uso');b.style.marginTop='12px';b.onclick=async()=>{b.disabled=true;const r=await (await fetch('/api/system/cleanup',{method:'POST',headers:{'X-Studio-CSRF':document.querySelector('meta[name=csrf]').content}})).json();await load(false);$('msg').className='';$('msg').textContent=r.removed+' item(ns) removido(s), '+gb(r.bytes)+' liberados.'};card_.append(b)}$('grid').append(card_)}catch(e){}}
 $('refresh').onclick=()=>load(false);$('probe').onclick=()=>load(true);load(false);
-</script></body></html>
+</script>{% endblock %}

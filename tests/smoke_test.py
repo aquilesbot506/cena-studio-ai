@@ -155,6 +155,8 @@ for url in ["/", "/studio", "/creative", "/sound", "/intelligence", "/system"]:
     if not ok: FAILED.append("página " + url)
 
 r = client.get("/health")
+FONT_OK = client.get("/static/cena.css", headers=AUTH).status_code == 200
+check("design system servido", FONT_OK)
 check("health público", r.status_code == 200 and r.get_json()["status"] == "ok")
 check("auth obrigatória", client.get("/api/projects").status_code == 401)
 check("CSRF obrigatório", client.post("/api/projects", headers=AUTH).status_code == 403)
@@ -548,6 +550,21 @@ beats = mus.get("beats") or []
 offbeat = [round(e, 3) for e in ends if beats and min(abs(e - b) for b in beats + [beats[-1] + k * 0.5 for k in range(1, 30)]) > 0.04]
 check("cortes caem na batida da trilha", ends and not offbeat, (offbeat, ends[:6]))
 check("auto com trilha concluído e publicado", obj["auto_run"]["status"] == "done" and obj["status"] == "preview_ready", obj["auto_run"]["status"])
+html_ = client.get(f"/project/{pm}", headers=AUTH)
+ok = html_.status_code == 200 and html_.get_data(as_text=True).count("<script") == html_.get_data(as_text=True).count("</script>")
+if ok and _node:
+    for body in _re.findall(r"<script[^>]*>(.*?)</script>", html_.get_data(as_text=True), _re.S):
+        tf = Path(tempfile.mktemp(suffix=".js")); tf.write_text(body)
+        ok = ok and subprocess.run([_node, "--check", str(tf)], capture_output=True).returncode == 0
+        tf.unlink()
+check("página do projeto e scripts", ok)
+th = client.get(f"/api/projects/{pm}/thumb.jpg", headers=AUTH)
+check("pôster do projeto", th.status_code == 200 and th.data[:2] == b"\xff\xd8")
+ct = client.get(f"/api/projects/{pm}/cut/0.jpg", headers=AUTH)
+check("miniatura de corte para a timeline", ct.status_code == 200 and ct.data[:2] == b"\xff\xd8")
+check("miniatura de corte inexistente → 404", client.get(f"/api/projects/{pm}/cut/999.jpg", headers=AUTH).status_code == 404)
+st = client.get("/api/system/status", headers=AUTH).get_json()
+check("status leve do cabeçalho", set(st) >= {"busy", "queue", "worker", "ai"}, st)
 
 # Cancelling FFmpeg work: queued and running tasks stop; delivered files are untouched.
 r = create("Cancelar FFmpeg", fmt="16:9", duration=12)

@@ -56,7 +56,8 @@ def headers(r):
     r.headers["X-Content-Type-Options"]="nosniff"
     r.headers["X-Frame-Options"]="DENY"
     r.headers["Referrer-Policy"]="no-referrer"
-    r.headers["Cache-Control"]="no-store"
+    if "Cache-Control" not in r.headers or not request.path.startswith(("/fonts/","/static/")):
+        r.headers["Cache-Control"]="no-store" if not request.path.startswith(("/fonts/","/static/")) else r.headers.get("Cache-Control","public, max-age=86400")
     return r
 
 def pid_path(pid):
@@ -280,7 +281,7 @@ def worker():
 def health(): return {"status":"ok","version":VERSION}
 
 @app.get("/")
-def home(): return render_template("index.html",csrf=TOKEN,version=VERSION)
+def home(): return render_template("index.html",csrf=TOKEN,version=VERSION,nav="home")
 
 @app.get("/api/projects")
 def projects():
@@ -356,6 +357,51 @@ def cancel(pid):
             change(p,status="planned" if obj.get("plan") else "uploaded",progress=0,warning="Processamento cancelado.",**extra)
     if not (running or removed): abort(409,"Nada em processamento neste projeto")
     return {"cancelled_queued":removed,"stopping_running":running}
+
+def _thumb(p, src, at, dest, width):
+    """One small JPEG frame, cached on disk (single thread, a few hundred ms)."""
+    if dest.is_file() and dest.stat().st_mtime >= src.stat().st_mtime: return dest
+    dest.parent.mkdir(exist_ok=True)
+    tmp=dest.with_suffix(".tmp.jpg")
+    run(["ffmpeg","-nostdin","-v","error","-y","-threads","1","-ss",f"{max(0,at):.3f}","-i",str(src),"-frames:v","1",
+         "-vf",f"scale={width}:-2","-q:v","5","-threads","1",str(tmp)],30)
+    tmp.replace(dest); return dest
+
+@app.get("/api/projects/<pid>/thumb.jpg")
+def project_thumb(pid):
+    """Poster: the delivered/preview/export video at 1.5 s, else the first clip."""
+    p=pid_path(pid); obj=load(p)
+    src=None
+    for kind in ("export","preview"):
+        item=(obj.get("deliverable") or {}).get(kind)
+        if item and (p/item["artifact"]).is_file(): src=p/item["artifact"]; break
+        if obj.get(kind+"_available") and (p/(kind+".mp4")).is_file(): src=p/(kind+".mp4"); break
+    if src is None:
+        first=next((m for m in obj["media"] if m["kind"]=="video"),None)
+        if not first: abort(404)
+        src=p/"originals"/first["id"]
+    try: dest=_thumb(p,src,1.5,p/"thumbs"/"poster.jpg",480)
+    except Exception: abort(404)
+    return send_from_directory(dest.parent,dest.name,mimetype="image/jpeg",max_age=0)
+
+@app.get("/api/projects/<pid>/cut/<int:index>.jpg")
+def cut_thumb(pid,index):
+    """Frame from the middle of cut `index` of the current plan (for the timeline strip)."""
+    p=pid_path(pid); obj=load(p); plan=obj.get("plan") or {}
+    cuts=plan.get("cortes") or []
+    if not 0<=index<len(cuts): abort(404)
+    c=cuts[index]
+    src=p/"originals"/c["arquivo"]
+    if not src.is_file(): abort(404)
+    key=f'{c["arquivo"][:12]}-{int(c["inicio"]*1000)}-{int(c["duracao"]*1000)}.jpg'
+    try: dest=_thumb(p,src,c["inicio"]+c["duracao"]/2,p/"thumbs"/key,220)
+    except Exception: abort(404)
+    return send_from_directory(dest.parent,dest.name,mimetype="image/jpeg",max_age=3600)
+
+@app.get("/project/<pid>")
+def project_page(pid):
+    pid_path(pid)
+    return render_template("project.html",csrf=TOKEN,version=VERSION,pid=pid,nav="home")
 
 @app.get("/api/projects/<pid>/plan.json")
 def download_plan(pid):

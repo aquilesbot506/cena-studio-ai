@@ -97,6 +97,35 @@ def register(app, root, tasks, settings_fn, gateway_fn):
             "motion_worker": {"last_seen_s": hb_age, "online": hb_age is not None and hb_age < 45, "job": beat.get("job")},
         })
 
+    @bp.get("/api/system/status")
+    def light_status():
+        """Cheap status for the header chips (no subprocesses)."""
+        busy = 0
+        for f in root.glob("*/project.json"):
+            try:
+                if json.loads(f.read_text(encoding="utf-8")).get("status") in ("queued", "analyzing", "rendering"): busy += 1
+            except (OSError, ValueError): pass
+        beat = {}
+        try: beat = json.loads((root / "_studio" / "worker-heartbeat.json").read_text())
+        except (OSError, ValueError): pass
+        return jsonify({"busy": busy, "queue": tasks.qsize(), "worker": bool(beat.get("at")) and time.time() - beat["at"] < 45,
+                        "ai": bool(os.getenv("AI_BASE_URL", "").strip())})
+
+    FONT_STYLES = {"regular": "Regular", "medium": "Medium", "semibold": "SemiBold", "bold": "Bold", "black": "Black"}
+
+    @bp.get("/fonts/<weight>")
+    def font_file(weight):
+        """Inter from the container's own fonts (no third-party font CDN)."""
+        from flask import abort, send_file
+        if weight not in FONT_STYLES: abort(404)
+        try:
+            path = subprocess.run(["fc-match", "-f", "%{file}", f"Inter:style={FONT_STYLES[weight]}"], capture_output=True, text=True, timeout=5).stdout
+        except (OSError, subprocess.TimeoutExpired): abort(404)
+        if "nter" not in path or not os.path.isfile(path): abort(404)
+        r = send_file(path, mimetype="font/otf" if path.endswith(".otf") else "font/ttf", max_age=86400 * 30)
+        r.headers["Cache-Control"] = "public, max-age=2592000"
+        return r
+
     @bp.get("/api/system/cleanup")
     def cleanup_preview():
         import cleanup

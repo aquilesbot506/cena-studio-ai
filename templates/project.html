@@ -1,0 +1,195 @@
+{% extends "base.html" %}
+{% block title %}Projeto — CENA Studio AI{% endblock %}
+{% block top %}<a class="crumb" href="/">Produção</a><span class="muted">/</span><h1 id="pname">Projeto</h1>{% endblock %}
+{% block head %}
+<style>
+.bar-actions { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-bottom: 18px; }
+.bar-actions .sep { flex: 1; }
+.bar-actions select { width: auto; height: 36px; padding: 0 10px; }
+.studio { display: grid; grid-template-columns: 1fr 360px; gap: 22px; align-items: start; }
+.stage { position: relative; background: var(--stage); border-radius: var(--radius-m); border: 1px solid var(--line-soft);
+  display: grid; place-items: center; min-height: 420px; max-height: 66vh; overflow: hidden; }
+.stage video { display: block; max-width: 100%; max-height: 66vh; }
+.stage .wait { position: absolute; inset: 0; display: grid; place-content: center; gap: 12px; text-align: center; padding: 24px; background: rgba(0,0,0,.72); }
+.stage .wait strong { font-size: var(--t-xl); font-weight: 800; letter-spacing: -0.02em; }
+.stage .wait progress { width: min(360px, 70vw); justify-self: center; }
+.stage .none { color: var(--muted); padding: 40px; text-align: center; }
+.versions { display: flex; gap: 6px; margin: 12px 0 0; }
+.versions button { height: 30px; font-size: var(--t-xs); }
+.versions button[aria-pressed="true"] { border-color: var(--tally); }
+.meta { display: flex; gap: 18px; flex-wrap: wrap; margin-top: 12px; color: var(--muted); font-size: var(--t-xs); }
+.meta b { color: var(--white); font-weight: 600; }
+
+/* The edit, made visible */
+.strip-wrap { margin-top: 18px; }
+.strip-head { display: flex; justify-content: space-between; align-items: baseline; margin-bottom: 8px; }
+.strip-head h2 { font-size: var(--t-s); font-weight: 700; margin: 0; }
+.strip-head span { color: var(--muted); font-size: var(--t-xs); }
+.strip { position: relative; display: flex; height: 74px; border-radius: var(--radius-s); overflow: hidden; background: #0c0d0f; border: 1px solid var(--line-soft); cursor: pointer; }
+.clip { position: relative; height: 100%; min-width: 2px; background-size: cover; background-position: center; border-right: 1px solid #000; }
+.clip::after { content: ""; position: absolute; inset: 0; background: linear-gradient(transparent 55%, rgba(0,0,0,.65)); }
+.clip span { position: absolute; left: 5px; bottom: 4px; z-index: 1; font-size: 10px; font-weight: 600; color: #e9e9ec; white-space: nowrap; overflow: hidden; max-width: calc(100% - 8px); }
+.clip:hover { outline: 1px solid #fff; outline-offset: -1px; z-index: 2; }
+.tr { position: absolute; top: 50%; width: 10px; height: 10px; margin: -5px 0 0 -5px; transform: rotate(45deg); background: var(--white); z-index: 3; border: 2px solid #000; }
+.beats { position: relative; height: 10px; margin-top: 4px; }
+.beats i { position: absolute; top: 0; width: 1px; height: 6px; background: #5d616b; }
+.beats i.strong { height: 10px; background: var(--tally); }
+.head { position: absolute; top: 0; bottom: 0; width: 2px; background: var(--tally); z-index: 4; pointer-events: none; left: 0; }
+.legend { display: flex; gap: 14px; margin-top: 8px; font-size: var(--t-xs); color: var(--muted); }
+.legend i { display: inline-block; width: 8px; height: 8px; margin-right: 5px; transform: rotate(45deg); background: var(--white); }
+.legend i.b { transform: none; width: 2px; height: 10px; background: var(--tally); vertical-align: -1px; }
+
+.side h2 { font-size: var(--t-s); font-weight: 700; margin: 0 0 12px; }
+.agents { list-style: none; margin: 0; padding: 0; display: grid; }
+.agents li { display: grid; grid-template-columns: 14px 1fr; gap: 10px; padding: 9px 0; border-top: 1px solid var(--line-soft); }
+.agents li:first-child { border-top: 0; }
+.agents .dot { width: 8px; height: 8px; border-radius: 50%; margin-top: 6px; background: var(--faint); }
+.agents .done .dot { background: var(--ok); } .agents .fallback .dot, .agents .skipped .dot { background: var(--warn); }
+.agents .error .dot { background: #ff5964; } .agents .running .dot { background: var(--tally); animation: tally 1.4s infinite; box-shadow: 0 0 0 3px var(--tally-dim); }
+.agents strong { font-size: var(--t-s); font-weight: 600; }
+.agents p { margin: 2px 0 0; font-size: var(--t-xs); line-height: 1.45; }
+.concept { font-size: var(--t-m); line-height: 1.45; color: var(--white); margin: 0 0 8px; }
+details.read summary { cursor: pointer; font-weight: 600; font-size: var(--t-s); }
+details.read pre { white-space: pre-wrap; font: 400 var(--t-xs)/1.55 var(--font); color: #c9cbd1; margin: 10px 0 0; max-height: 320px; overflow: auto; }
+@media (max-width: 1180px) { .studio { grid-template-columns: 1fr; } }
+</style>
+{% endblock %}
+{% block content %}
+<div class="bar-actions">
+  <select id="mode" aria-label="Modo para criar de novo"><option value="cinematic">Cinematic</option><option value="commercial">Commercial</option><option value="social">Social</option></select>
+  <button class="primary" id="again">Criar vídeo automaticamente</button>
+  <button id="doPreview">Gerar prévia</button>
+  <button id="doExport">Exportar vídeo final</button>
+  <a class="btn" id="review" href="#">Revisar cortes</a>
+  <span class="sep"></span>
+  <button id="cancel" hidden>Cancelar</button>
+  <a class="btn" id="download" hidden>Baixar vídeo final</a>
+</div>
+<p id="msg" role="status" class="error" style="margin:-8px 0 12px"></p>
+<div class="studio">
+  <section>
+    <div class="stage" id="stage"><div class="none">Carregando…</div></div>
+    <div class="versions" id="versions"></div>
+    <div class="meta" id="meta"></div>
+    <div class="strip-wrap" id="stripWrap" hidden>
+      <div class="strip-head"><h2>Montagem</h2><span id="stripInfo"></span></div>
+      <div class="strip" id="strip" aria-label="Linha do tempo: clique para ir ao corte"></div>
+      <div class="beats" id="beats"></div>
+      <div class="legend"><span><i></i>transição</span><span id="beatLegend" hidden><i class="b"></i>batida forte</span></div>
+    </div>
+  </section>
+  <aside class="side">
+    <div class="panel" id="conceptPanel" hidden><h2>Direção</h2><p class="concept" id="concept"></p>
+      <details class="read"><summary>Roteiro e cortes</summary><pre id="script"></pre></details></div>
+    <div class="panel"><h2>Como foi feito</h2><ul class="agents" id="agents"><li><span class="dot"></span><div><p>Nenhuma criação automática ainda. Use "Criar vídeo automaticamente".</p></div></li></ul></div>
+    <div class="panel" id="visionPanel" hidden><details class="read"><summary>O que a IA viu nas filmagens</summary><pre id="vision"></pre></details></div>
+  </aside>
+</div>
+{% endblock %}
+{% block scripts %}
+<script>
+const csrf=document.querySelector('meta[name=csrf]').content;
+const PID={{ pid|tojson }};
+const $=id=>document.getElementById(id);
+const busyStates=['queued','analyzing','rendering'];
+const MOVE={static:'Fixo',push_in:'Aproximação',pull_out:'Afastamento',pan_left:'Panorâmica ←',pan_right:'Panorâmica →',punch:'Impacto'};
+const TRANS={fade:'Fusão',fadeblack:'Fusão no preto',fadewhite:'Flash branco',dissolve:'Dissolve',smoothleft:'Deslize ←',smoothright:'Deslize →',smoothup:'Deslize ↑',slideleft:'Empurrar ←',slideup:'Empurrar ↑',circleopen:'Íris',zoomin:'Zoom',pixelize:'Pixelização',wipeleft:'Cortina',radial:'Radial',hblur:'Desfoque'};
+let P=null,current=null,sig='';
+function el(tag,cls,text){const e=document.createElement(tag);if(cls)e.className=cls;if(text!==undefined)e.textContent=text;return e}
+function tc(s){s=Math.max(0,s||0);const h=Math.floor(s/3600),m=Math.floor(s%3600/60),x=Math.floor(s%60),f=Math.floor((s%1)*30);return [h,m,x,f].map(v=>String(v).padStart(2,'0')).join(':')}
+async function post(path,body){
+  const r=await fetch(path,{method:'POST',headers:{'X-Studio-CSRF':csrf,'Content-Type':'application/json'},body:body?JSON.stringify(body):null});
+  if(!r.ok){let m='A ação não foi aceita ('+r.status+').';try{const t=await r.text();const d=new DOMParser().parseFromString(t,'text/html').querySelector('p');if(d)m=d.textContent}catch(e){}throw Error(m)}
+  return r;
+}
+function act(btn,fn){btn.onclick=async()=>{btn.disabled=true;$('msg').textContent='';try{await fn();await load(true)}catch(e){$('msg').textContent=e.message}finally{btn.disabled=false}}}
+
+function versions(){
+  const v=[];const d=P.deliverable||{};
+  if(P.export_available)v.push(['export',d.export?'Final com abertura':'Final']);
+  if(P.preview_available)v.push(['preview',d.preview?'Prévia com abertura':'Prévia']);
+  return v;
+}
+function renderStage(){
+  const stage=$('stage');const busy=busyStates.includes(P.status);const run=P.auto_run||{};
+  const v=versions();if(!current||!v.find(x=>x[0]===current))current=v.length?v[0][0]:null;
+  let video=stage.querySelector('video');
+  if(current){
+    const src='/api/projects/'+PID+'/media/'+current+'?v='+encodeURIComponent((P.deliverable&&P.deliverable[current]&&P.deliverable[current].at)||P.progress+P.status);
+    if(!video){stage.replaceChildren();video=el('video');video.controls=true;video.playsInline=true;video.preload='metadata';stage.append(video);video.addEventListener('timeupdate',playhead)}
+    if(video.dataset.src!==src){video.dataset.src=src;video.src=src}
+  }else if(!busy){stage.replaceChildren(el('div','none','Ainda não há vídeo. Crie automaticamente ou gere uma prévia.'))}
+  let wait=stage.querySelector('.wait');
+  if(busy||run.status==='awaiting_motion'){
+    if(!wait){wait=el('div','wait');stage.append(wait)}
+    const running=(run.steps||[]).find(s=>s.status==='running');
+    wait.replaceChildren(el('span','status live'),el('strong',null,run.status==='awaiting_motion'&&!busy?'Abertura animada em produção':(running?running.label:'Na fila')),
+      el('p',null,running&&running.summary?running.summary:(P.warning||'O vídeo atual continua disponível até o novo ser aprovado.')));
+    wait.querySelector('.status').append(el('i'),document.createTextNode(busy?'Em processamento':'Aguardando o worker'));
+    const pr=el('progress');pr.max=100;pr.value=P.progress||0;if(busy)wait.append(pr);
+  }else if(wait)wait.remove();
+  const vb=$('versions');vb.replaceChildren();
+  if(v.length>1)for(const [k,label] of v){const b=el('button',null,label);b.setAttribute('aria-pressed',k===current);b.onclick=()=>{current=k;renderStage()};vb.append(b)}
+}
+function renderStrip(){
+  const plan=P.plan;const wrap=$('stripWrap');
+  if(!plan||!plan.cortes||!plan.cortes.length){wrap.hidden=true;return}
+  wrap.hidden=false;const total=plan.cortes.reduce((a,c)=>a+c.duracao,0);
+  const strip=$('strip');strip.replaceChildren();let t=0;
+  plan.cortes.forEach((c,i)=>{
+    const d=el('div','clip');d.style.width=(100*c.duracao/total)+'%';d.style.backgroundImage='url(/api/projects/'+PID+'/cut/'+i+'.jpg)';
+    d.title=(c.intencao||'Corte '+(i+1))+', '+c.duracao.toFixed(2)+' s'+(c.movimento?', '+(MOVE[c.movimento]||c.movimento):'');
+    d.append(el('span',null,c.texto||MOVE[c.movimento]||''));d.dataset.t=t;strip.append(d);
+    if(i<plan.cortes.length-1&&c.transicao&&c.transicao!=='cut'){const m=el('span','tr');m.style.left=(100*(t+c.duracao)/total)+'%';m.title='Transição: '+(TRANS[c.transicao]||c.transicao);strip.append(m)}
+    t+=c.duracao;
+  });
+  strip.append(el('div','head'));
+  strip.onclick=e=>{const r=strip.getBoundingClientRect();const v=$('stage').querySelector('video');if(v&&v.duration){v.currentTime=(e.clientX-r.left)/r.width*v.duration}};
+  const tr=plan.tratamento||{};const beats=$('beats');beats.replaceChildren();
+  const mi=P.music_info;
+  if(mi&&tr.musica){const strong=new Set((mi.strong||[]).map(x=>x.toFixed(2)));for(const b of mi.beats||[]){if(b>total)break;const i=el('i',strong.has(b.toFixed(2))?'strong':'');i.style.left=(100*b/total)+'%';beats.append(i)}$('beatLegend').hidden=false}
+  const nTr=plan.cortes.filter(c=>c.transicao&&c.transicao!=='cut').length;
+  $('stripInfo').textContent=plan.cortes.length+' cortes, '+nTr+' transições'+(tr.bpm?', '+tr.bpm+' BPM':'')+', '+tc(total);
+}
+function playhead(){const v=$('stage').querySelector('video');const h=document.querySelector('.strip .head');if(v&&h&&v.duration)h.style.left=(100*v.currentTime/v.duration)+'%'}
+function renderSide(){
+  const run=P.auto_run||{};const ul=$('agents');
+  if(run.steps&&run.steps.length){ul.replaceChildren();for(const s of run.steps){const li=el('li',s.status);const div=el('div');div.append(el('strong',null,s.label),el('p',null,s.summary||(s.status==='pending'?'Aguardando':'Em execução…')));li.append(el('span','dot'),div);ul.append(li)}}
+  const plan=P.plan;
+  if(plan){$('conceptPanel').hidden=false;$('concept').textContent=plan.conceito||plan.titulo;
+    $('script').textContent=(plan.roteiro||'')+'\n\n'+plan.cortes.map((c,i)=>(i+1)+'. '+c.duracao.toFixed(2)+' s  '+(c.intencao||'')+(c.texto?'  “'+c.texto+'”':'')).join('\n')}
+  const vr=P.vision_report;
+  if(vr&&vr.frames&&vr.frames.length){$('visionPanel').hidden=false;$('vision').textContent=vr.frames.map(f=>f.id+' ('+(f.nota??'–')+'/10): '+f.descricao).join('\n\n')}
+}
+function renderMeta(){
+  const r=P.auto_request||{};const m=$('meta');m.replaceChildren();
+  const add=(k,v)=>{const s=el('span');s.append(document.createTextNode(k+' '),el('b',null,v));m.append(s)};
+  add('Modo',{cinematic:'Cinematic',commercial:'Commercial',social:'Social'}[r.mode]||P.style);add('Formato',P.format);add('Cor',P.look);
+  add('Duração',tc((P.plan||{}).duracao||P.duration));add('Filmagens',String(P.media.filter(x=>x.kind==='video').length));
+  if(P.music_info&&P.music_info.bpm)add('Trilha',P.music_info.bpm+' BPM');
+}
+function renderActions(){
+  const busy=busyStates.includes(P.status);
+  $('pname').textContent=P.name;document.title=P.name+' — CENA Studio AI';
+  for(const id of ['again','doPreview','doExport'])$(id).disabled=busy;
+  $('doPreview').disabled=busy||!P.plan;$('doExport').disabled=busy||!P.plan;
+  $('cancel').hidden=!busy;
+  const dl=$('download');dl.hidden=!P.export_available;dl.href='/api/projects/'+PID+'/media/export';
+  $('review').href='/creative?project='+PID;
+  if((P.auto_request||{}).mode&&!$('mode').dataset.touched)$('mode').value=P.auto_request.mode;
+}
+async function load(force){
+  const r=await fetch('/api/creative/'+PID);if(!r.ok){$('msg').textContent='Projeto não encontrado.';return}
+  P=await r.json();
+  const s=JSON.stringify([P.status,P.progress,P.auto_run&&P.auto_run.steps&&P.auto_run.steps.map(x=>x.status+x.summary),P.deliverable,P.preview_available,P.export_available,P.plan&&P.plan.cortes.length]);
+  if(s===sig&&!force)return;sig=s;
+  renderActions();renderStage();renderMeta();renderStrip();renderSide();
+}
+$('mode').onchange=()=>{$('mode').dataset.touched='1'};
+act($('again'),()=>{const r=P.auto_request||{};return post('/api/auto/'+PID,{...r,mode:$('mode').value,render:r.render||'preview',consent_text_ai:r.consent_text_ai!==false,consent_vision:r.consent_vision!==false})});
+act($('doPreview'),()=>post('/api/projects/'+PID+'/preview'));
+act($('doExport'),()=>post('/api/projects/'+PID+'/export'));
+act($('cancel'),()=>post('/api/projects/'+PID+'/cancel'));
+load(true);setInterval(()=>load(false),2500);
+</script>
+{% endblock %}
