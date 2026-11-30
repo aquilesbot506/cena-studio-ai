@@ -95,5 +95,12 @@ Patch pronto para A01+A04 (e earliest=0.6) foi bloqueado pela política local do
 ## Auditoria final do ChatGPT (2026-11-30 ~16:00 UTC)
 Parecer favorável ao merge da 0.6.1, condicionado a A06/A07 e à avaliação humana. A06 (exportação/prévia manual passa pelo Reviewer antes de publicar) e A07 (junção HyperFrames só publica com contagem esperada conhecida: gravada no snapshot, ffprobe como fallback, senão bloqueia; -vsync 0 na contagem) aplicados e testados (engine 39/39, smoke 120/120, boundary 5/5) e implantados. v0.6.2 aprovada: Shot Intelligence, Narrative Planner, Music Director, Smart Sequencing, Creative Director, Creative Reviewer; o Creative Engine continua determinístico.
 
+## Merge e nova direção (2026-11-30 ~16:15 UTC)
+- Usuário aprovou os cortes da 0.6.1 → merge fast-forward: **main = 6ff5ad1 (v0.6.1)**. Tag v0.6.1 a publicar pelo usuário.
+- Usuário: "os vídeos ainda não estão bons" → enviou referência própria (CENA REEL bastidores). Decisões: **modo novo CENA Reel**
+  (os outros continuam); textos de capítulo: **IA sugere, usuário revisa**. Especificação e arquitetura aprovada pelo ChatGPT: **REEL.md**.
+- Branch de trabalho: **dev/v0.6.2** (a partir da main). A referência ficou só na sessão do Claude (não está no servidor);
+  para o Reference Studio, pedir ao usuário que a envie pelo app.
+
 ## Próxima ação exata
-Aguardar a avaliação humana dos vídeos (Mac: ~/Movies/CENA-Studio-Homologacao). Aprovada: backup → merge fast-forward de dev/v0.6.1 na main → tag v0.6.1 pelo usuário. Depois iniciar dev/v0.6.2 (Narrative Planner primeiro).
+REEL.md, passo 1: baixar Anton e Bebas Neue (OFL, com licenças) para o repositório, rasterizador tipográfico (Pillow) com tracking, templates impact_title e chapter_lower_third; depois protótipo de render Reel sobre o projeto 'Bastidores Evento' (feb13245) com roteiro escrito à mão.
