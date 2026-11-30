@@ -476,6 +476,8 @@ register_intelligence(app,ROOT,LOCK,pid_path,load,TOKEN)
 register_system(app,ROOT,TASKS,ai_settings,gateway)
 AUTO_CTX={"run":run,"change":change,"load":load,"process":process,"validate":validate_plan,"looks":LOOKS,"formats":FORMATS}
 register_auto(app,ROOT,LOCK,pid_path,load,change,TASKS,TOKEN)
+from pro_editor import register as register_pro_editor
+register_pro_editor(app,pid_path,load,probe,TOKEN)
 
 def kill_orphans():
     """FFmpeg processes left by a crashed Studio process in this container (same PID namespace) would compete
