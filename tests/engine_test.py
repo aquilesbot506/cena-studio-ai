@@ -189,6 +189,11 @@ check("SFX reposicionado pela fronteira real em quadros", fx_out[0]["time"] == r
 check("SFX de transição eliminada pelo resolve é removido", all(x["entry"] != "b.wav" for x in fx_out), fx_out)
 check("SFX manual mantém o tempo escolhido", any(x["entry"] == "c.wav" and x["time"] == 5.5 for x in fx_out), fx_out)
 
+mtail = {"a": {"id": "a", "duration": 30.0, "fps": 30}, "z": {"id": "z", "duration": 2.6, "fps": 30}}
+tail = [{"arquivo": "a", "inicio": 0.0, "duracao": 7.49}, {"arquivo": "z", "inicio": 0.0, "duracao": 2.51}]
+st2 = music.soft_snap(tail, [0.25 + 0.5 * k for k in range(30)], mtail, tolerance=0.26)
+check("soft snap usa a outra batida quando a mais próxima não cabe no material", abs(st2[0]["duracao"] - 7.75) < 1e-6 and abs(st2[1]["duracao"] - 2.25) < 1e-6, st2)
+
 # ---------------------------------------------------------------- resolve (frames)
 m60 = [{"id": "s", "duration": 5.0, "fps": 60, "width": 1920, "height": 1080, "audio": True}]
 man = engine.resolve([{"arquivo": "s", "inicio": 3.0, "duracao": 1.5, "velocidade": 0.5, "transicao": "dissolve", "dur_transicao": 0.6},

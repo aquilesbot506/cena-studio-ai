@@ -368,6 +368,11 @@ def run_auto(app, root, p, project, media, ctx):
             if snapped is not plan["cortes"]:
                 plan = validate({**plan, "cortes": snapped}, media, goal)
                 tracker.step("editor")["summary"] = tracker.step("editor").get("summary", "") + f" Re-cronometrado na batida ({music_info['bpm']} BPM) por função narrativa."
+            else:
+                # The material cannot hold the beat pattern of these roles: never give up on the music — move each
+                # boundary to the nearest beat instead (both clips checked), keeping the editor's rhythm.
+                plan = validate({**plan, "cortes": musiclib.soft_snap(plan["cortes"], beats, by_id, tolerance=60 / music_info["bpm"] / 2 + 0.01)}, media, goal)
+                tracker.step("editor")["summary"] = tracker.step("editor").get("summary", "") + f" Fronteiras levadas à batida mais próxima ({music_info['bpm']} BPM); material curto para o padrão por função."
         elif reliable:
             plan = validate({**plan, "cortes": musiclib.soft_snap(plan["cortes"], musiclib.looped(music_info, goal + 30)[0], by_id)}, media, goal)
             tracker.step("editor")["summary"] = tracker.step("editor").get("summary", "") + " Passagens ajustadas à batida mais próxima."

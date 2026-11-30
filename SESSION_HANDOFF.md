@@ -81,5 +81,16 @@ P0-01, P0-02, P0-03 aprovados; P0-04 parcial. BLOCK=6 adequado. Merge da 0.6.1 l
 Já feito: clímax restrito à 2a metade (8319306), render real Test 01 com curva corrigida (~/cena-test-logs/compare-test01-b e ~/Movies/CENA-Studio-Homologacao no Mac).
 Patch pronto para A01+A04 (e earliest=0.6) foi bloqueado pela política local do Mac (falso positivo de credenciais) — aplicar manualmente ou com aprovação do usuário.
 
+## Rodada pós-auditoria (2026-11-30 tarde) — todos os itens pré-merge do arquiteto aplicados
+- 84b95c8 A01 consentimento explícito (=== true) na recriação automática + A04 troca de versão redesenha a timeline + clímax a partir de 60%.
+- 24cf115 A03 Reviewer exige quadros exatos (manifesto no auto; base congelada na junção HyperFrames), contagem na própria passada de decodificação.
+- 4a35409 A05 soft snap confere o material do próximo corte.
+- 4797178 A02 SFX ligados às fronteiras da timeline resolvida; mixagem reposiciona pelo manifesto renderizado e remove SFX de transições eliminadas; manifesto registra eventos de áudio.
+- 5575554 BUG real: buraco de ~0,5 s no som ambiente a cada corte seco (-frames:v fechava o segmento e descartava áudio bufferizado). Agora trim=end_frame + -t. tests/boundary_test.py (fronteiras de bloco 6/7 e 12/13, conteúdo por corte, mistura só nas transições, áudio contínuo): 5/5.
+- Commit desta atualização: snap rígido que falha cai para soft snap (antes desistia da música); soft snap tenta a 2a batida mais próxima quando a 1a não cabe no material. Regressão achada pelo smoke.
+- Testes finais: engine 39/39, boundary 5/5, smoke 120/120 (imagem de produção). Benchmark 30 cortes após correção de áudio: 159,8 s, pico 1001 MB, 900/900.
+- Render real Test 01 (0.6.1c): 900/900, 30,0 s, curva gancho→contexto→valorização→desenvolvimento→crescendo→clímax→respiro→encerramento. Mac: ~/Movies/CENA-Studio-Homologacao/Test_01-v0.6.1c-audio-corrigido-1080x1920.mp4.
+- Pendente para o merge: nova auditoria do ChatGPT e avaliação humana dos vídeos pelo usuário.
+
 ## Próxima ação exata
-Aplicar A01 e A04 (patch acima), depois A03, A05, A02 e os testes de fronteira; reenviar ao ChatGPT.
+Pedir ao ChatGPT a auditoria final da 0.6.1 (84b95c8..HEAD) e aguardar a avaliação humana dos vídeos; com ambos aprovados, backup + merge fast-forward na main + tag pelo usuário.

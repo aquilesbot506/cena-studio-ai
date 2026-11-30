@@ -161,16 +161,17 @@ def soft_snap(cuts, beats, media_by_id, tolerance=0.25):
     t = 0.0
     for i in range(len(out) - 1):
         end = t + out[i]["duracao"]
-        near = min(beats, key=lambda b: abs(b - end))
-        shift = near - end
-        if abs(shift) <= tolerance:
-            room = media_by_id[out[i]["arquivo"]]["duration"] - out[i]["inicio"]
+        room = media_by_id[out[i]["arquivo"]]["duration"] - out[i]["inicio"]
+        # The next cut grows when the boundary moves earlier: its clip must hold the extra material too,
+        # otherwise validation would trim it later and the edit would lose length.
+        room_next = media_by_id[out[i + 1]["arquivo"]]["duration"] - out[i + 1]["inicio"]
+        # Nearest beat first; when the material cannot take it, the beat on the other side (within tolerance).
+        for near in sorted((b for b in beats if abs(b - end) <= tolerance), key=lambda b: abs(b - end))[:2]:
+            shift = near - end
             nxt = out[i + 1]["duracao"] - shift
-            # The next cut grows when the boundary moves earlier: its clip must hold the extra material too,
-            # otherwise validation would trim it later and the edit would lose length.
-            room_next = media_by_id[out[i + 1]["arquivo"]]["duration"] - out[i + 1]["inicio"]
             if 0 < out[i]["duracao"] + shift <= room and 0.6 <= nxt <= room_next:
                 out[i]["duracao"] = round(out[i]["duracao"] + shift, 3)
                 out[i + 1]["duracao"] = round(nxt, 3)
+                break
         t += out[i]["duracao"]
     return out
