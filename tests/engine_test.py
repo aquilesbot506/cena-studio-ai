@@ -139,6 +139,17 @@ engine.treat(plan3, "social", lowres, None, None, (1080, 1920))
 check("sem zoom digital quando a resolução de origem é insuficiente", all(c["movimento"] == "static" for c in plan3["cortes"]))
 check("câmera lenta pela taxa de quadros", engine.slowmo_speed(60) == 0.5 and engine.slowmo_speed(48) == 0.625 and engine.slowmo_speed(30) == 1.0)
 
+# ---------------------------------------------------------------- climax position
+front = [1.0] * 6 + [0.2] * 24          # energy peak in the first seconds (trailer-like start of a track)
+cs = music.climax_window(front, 30.0)
+check("clímax nunca na primeira metade, mesmo com energia no início", cs is not None and cs >= 30.0 * 0.45, cs)
+late = [0.2] * 20 + [1.0] * 6 + [0.2] * 4
+check("clímax segue a energia quando ela já está no fim", music.climax_window(late, 30.0) in (20.0, 21.0, 22.0), music.climax_window(late, 30.0))
+cuts_c = [{"arquivo": "x", "inicio": 0, "duracao": 2.7} for _ in range(11)]
+roles_c = direction.assign_roles(cuts_c, front, music.climax_window(front, 29.7))
+first_climax = roles_c.index("climax") if "climax" in roles_c else -1
+check("curva: gancho, crescendo antes do clímax e clímax no último terço", first_climax >= 5 and "crescendo" in roles_c[:first_climax], roles_c)
+
 # ---------------------------------------------------------------- resolve (frames)
 m60 = [{"id": "s", "duration": 5.0, "fps": 60, "width": 1920, "height": 1080, "audio": True}]
 man = engine.resolve([{"arquivo": "s", "inicio": 3.0, "duracao": 1.5, "velocidade": 0.5, "transicao": "dissolve", "dur_transicao": 0.6},

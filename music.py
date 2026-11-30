@@ -110,13 +110,16 @@ def energy_at(energy, t):
     return energy[max(0, min(len(energy) - 1, int(t)))]
 
 
-def climax_window(energy, total, width=None):
-    """Start time of the most energetic window of the edit (for the climax role)."""
+def climax_window(energy, total, width=None, earliest=0.45):
+    """Start time of the climax: the most energetic window of the edit that starts in its second half
+    (from `earliest` of the duration). A trailer peak in the first seconds belongs to the hook, never to the
+    climax: a climax at the start leaves no crescendo and a long flat development after it."""
     if not energy or total <= 0: return None
     width = width or max(2, int(total * 0.2))
     n = int(total)
     if n <= width: return 0.0
-    best = max(range(0, n - width + 1), key=lambda s: sum(energy_at(energy, s + i) for i in range(width)))
+    lo = min(int(total * earliest + 0.999), n - width)
+    best = max(range(lo, n - width + 1), key=lambda s: sum(energy_at(energy, s + i) for i in range(width)))
     return float(best)
 
 
