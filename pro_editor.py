@@ -2,6 +2,9 @@
 import json
 import os
 import tempfile
+import time
+import shutil
+import threading
 import uuid
 import zipfile
 from pathlib import Path
@@ -44,18 +47,32 @@ def original_files(p, obj):
         yield src, "originals/" + mid
 
 
-def register(app, pid_path, load, probe, csrf):
+JOB_LOCK = threading.RLock()
+LEASE = 2 * 60 * 60
+
+
+def read_job(p):
+    try:
+        return json.loads((p / "pro-job.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+
+
+def write_job(p, job):
+    tmp = p / ("pro-job-" + uuid.uuid4().hex + ".tmp")
+    tmp.write_text(json.dumps(job, ensure_ascii=False), encoding="utf-8")
+    tmp.replace(p / "pro-job.json")
+
+
+def register(app, root, pid_path, load, probe, csrf):
     @app.get("/project/<pid>/pro")
     def pro_page(pid):
         p = pid_path(pid)
         obj = load(p)
         versions = sorted((p / "pro").glob("*.mp4"), key=lambda x: x.stat().st_mtime, reverse=True)
-        return render_template("pro.html", csrf=csrf, pid=pid, project=obj, versions=versions[:100], nav="home")
+        return render_template("pro.html", csrf=csrf, pid=pid, project=obj, versions=versions[:100], job=read_job(p), nav="home")
 
-    @app.get("/api/pro/<pid>/bundle")
-    def pro_bundle(pid):
-        p = pid_path(pid)
-        obj = load(p)
+    def bundle_for(pid, p, obj):
         try:
             sources = list(original_files(p, obj))
         except ValueError as exc:
@@ -77,6 +94,11 @@ def register(app, pid_path, load, probe, csrf):
         except BaseException:
             bundle.close()
             raise
+
+    @app.get("/api/pro/<pid>/bundle")
+    def pro_bundle(pid):
+        p = pid_path(pid)
+        return bundle_for(pid, p, load(p))
 
     @app.post("/api/pro/<pid>/import")
     def pro_import(pid):
@@ -118,3 +140,94 @@ def register(app, pid_path, load, probe, csrf):
             abort(404)
         return send_from_directory(p / "pro", ident + ".mp4", mimetype="video/mp4",
                                    as_attachment=request.args.get("download") == "1", conditional=True)
+
+
+    @app.post("/api/pro/<pid>/queue")
+    def pro_queue(pid):
+        p = pid_path(pid)
+        if (request.get_json(silent=True) or {}).get("authorize") is not True:
+            abort(400, "Autorize o processamento pelo worker e pelo provedor de IA configurado nele.")
+        with JOB_LOCK:
+            old = read_job(p)
+            if old.get("status") == "queued" or (old.get("status") == "running" and old.get("lease_until", 0) > time.time()):
+                abort(409, "Já existe uma tarefa ativa")
+            job = {"id": uuid.uuid4().hex, "status": "queued", "created": time.time()}
+            write_job(p, job)
+        return job, 202
+
+    @app.post("/api/pro/worker/claim")
+    def pro_claim():
+        with JOB_LOCK:
+            jobs = []
+            for p in root.iterdir():
+                if not (p / "project.json").is_file():
+                    continue
+                job = read_job(p)
+                if job.get("status") == "running":
+                    if job.get("lease_until", 0) > time.time():
+                        return {"job": None}
+                    job.update(status="error", error="Worker não entregou dentro da reserva")
+                    write_job(p, job)
+                elif job.get("status") == "queued":
+                    jobs.append((job.get("created", 0), p, job))
+            if not jobs:
+                return {"job": None}
+            _, p, job = min(jobs, key=lambda x: x[0])
+            job.update(status="running", lease_until=time.time()+LEASE)
+            write_job(p, job)
+            return {"job": {**job, "project": p.name}}
+
+    def active_job(p, ident):
+        job = read_job(p)
+        if job.get("id") != ident or job.get("status") != "running" or job.get("lease_until", 0) <= time.time():
+            abort(409, "Tarefa inválida ou reserva expirada")
+        return job
+
+    @app.get("/api/pro/worker/jobs/<pid>/<ident>/bundle")
+    def pro_worker_bundle(pid, ident):
+        p = pid_path(pid)
+        with JOB_LOCK:
+            active_job(p, ident)
+        return bundle_for(pid, p, load(p))
+
+    @app.post("/api/pro/worker/jobs/<pid>/<ident>/error")
+    def pro_worker_error(pid, ident):
+        p = pid_path(pid)
+        with JOB_LOCK:
+            job = active_job(p, ident)
+            # Do not store provider logs, paths, or potentially sensitive raw errors.
+            job.update(status="error", error="Worker não concluiu. Consulte o terminal do worker.")
+            write_job(p, job)
+        return {"status": "error"}
+
+    @app.post("/api/pro/worker/jobs/<pid>/<ident>/result")
+    def pro_worker_result(pid, ident):
+        p = pid_path(pid)
+        with JOB_LOCK:
+            active_job(p, ident)
+        if not request.content_length or request.content_length > app.config["MAX_CONTENT_LENGTH"]:
+            abort(400, "Tamanho inválido")
+        dest = p / "pro"
+        dest.mkdir(exist_ok=True)
+        version = uuid.uuid4().hex
+        tmp = dest / (version + ".partial")
+        try:
+            with tmp.open("xb") as f:
+                shutil.copyfileobj(request.stream, f)
+            if tmp.stat().st_size != request.content_length:
+                abort(400, "Upload incompleto")
+            try:
+                info = probe(tmp)
+            except Exception:
+                abort(400, "Vídeo inválido")
+            expected = FORMATS.get(load(p)["format"])
+            if not expected or (info["width"], info["height"]) != expected or not 0 < info["duration"] <= 600:
+                abort(400, "Resolução ou duração incompatível com a entrega final")
+            with JOB_LOCK:
+                job = active_job(p, ident)
+                tmp.replace(dest / (version + ".mp4"))
+                job.update(status="done", version=version)
+                write_job(p, job)
+            return {"version": version}, 201
+        finally:
+            tmp.unlink(missing_ok=True)
