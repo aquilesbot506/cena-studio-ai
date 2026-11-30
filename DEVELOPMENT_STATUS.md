@@ -3,7 +3,7 @@
 Atualizado: 2026-11-29 · Responsável nesta sessão: Claude (agente de desenvolvimento)
 
 ## Versão
-- **main publicada:** 0.4.0 (commit 92375ac) — inalterada até o parecer final do arquiteto sobre a 0.5.1.
+- **main publicada:** 0.5.1 (tag `v0.5.1`), integrada por fast-forward após parecer favorável do arquiteto e testes na imagem de produção. **Rollback:** `git checkout 92375ac` (0.4.0) + `docker compose up -d --build`; backup pré-merge em `/mnt/cena-arquivos/backups/cena-studio-ai/studio_data-pre-merge-v0.5.1-20261130-0236.tar.gz` (645 MB, gzip verificado).
 - **Servidor (produção):** 0.5.1 rodando a partir da branch `dev/v0.5.1` (contém 0.4.1 e 0.5.0). Dados em /mnt/cena-arquivos/cena-studio-ai/data. Backup antes da troca: `/mnt/cena-arquivos/backups/cena-studio-ai/studio_data-v0.4.0-20261129-2347.tar.gz` (+ `.env` 600).
 - Para voltar à 0.4.0: `git checkout main && docker compose up -d --build` (o volume é compatível; projetos novos ignoram campos extras).
 
