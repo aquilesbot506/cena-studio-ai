@@ -354,7 +354,13 @@ def register(app, root, lock, pid_path, load, change, probe, run, csrf):
 
     def _publish(p,jid,out,folder,full,w,h):
         from auto import qc
-        ok,findings=qc(out,full,(w,h))
+        # The joined file keeps exactly the frames of the frozen base it was made from (same edit, new opening).
+        try:
+            base_frames=int(json.loads(run(["ffprobe","-v","error","-count_frames","-select_streams","v:0","-show_entries",
+                                             "stream=nb_read_frames","-of","json",str(folder/"base.mp4")],900))["streams"][0]["nb_read_frames"])
+        except Exception:
+            base_frames=None
+        ok,findings=qc(out,full,(w,h),None,base_frames)
         import executor
         with executor.promoting(), lock:  # never publish after a cancel; ordered against request_cancel
             obj=load(p); item=obj.get("motion_job",{})

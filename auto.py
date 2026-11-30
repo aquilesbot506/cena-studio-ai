@@ -127,7 +127,7 @@ def ai_available(model):
 MIN_DURATION_RATIO = float(os.getenv("QC_MIN_DURATION_RATIO", "0.8"))
 
 
-def qc(path, expected_duration, expected_size, goal=None):
+def qc(path, expected_duration, expected_size, goal=None, expected_frames=None):
     """Reviewer checks on the rendered file. Returns (ok, findings). Findings start with "Falha:" (blocks
     publication) or "Alerta:" (informative, does not block)."""
     findings, ok = [], True
@@ -148,11 +148,17 @@ def qc(path, expected_duration, expected_size, goal=None):
         ok = False; findings.append(f"Falha: duração {dur:.1f}s bem abaixo do pedido ({goal}s): filmagem insuficiente ou plano curto.")
     if not any(s.get("codec_type") == "audio" for s in streams):
         ok = False; findings.append("Falha: sem faixa de áudio.")
-    rc, _, err = executor.run_capture(["ffmpeg", "-nostdin", "-hide_banner", "-xerror", "-threads", "1", "-i", str(path),
+    rc, _, err = executor.run_capture(["ffmpeg", "-nostdin", "-hide_banner", "-stats", "-xerror", "-threads", "1", "-i", str(path),
                                        "-vf", "scale=160:-2,blackdetect=d=0.4:pix_th=0.08,freezedetect=n=0.003:d=2", "-af", "volumedetect", "-f", "null", "-"], 900)
     log = err.decode(errors="replace")
     if rc:
         return False, findings + ["Falha: decodificação incompleta: " + log.strip().splitlines()[-1][:160] if log.strip() else "Falha: decodificação incompleta."]
+    if expected_frames:
+        # The timeline is resolved in whole frames (render_manifest.json): the published file must match it exactly.
+        counted = re.findall(r"frame=\s*(\d+)", log)
+        actual = int(counted[-1]) if counted else None
+        if actual != int(expected_frames):
+            ok = False; findings.append(f"Falha: {actual if actual is not None else '?'} quadros; o manifesto exige {int(expected_frames)}.")
     blacks = re.findall(r"black_start:([\d.]+) black_end:([\d.]+)", log)
     if blacks:
         total = sum(float(b) - float(a) for a, b in blacks)
@@ -496,7 +502,8 @@ def run_auto(app, root, p, project, media, ctx):
         # ---- Reviewer
         tracker.start("reviewer")
         candidate = p / f"{target}-candidate.mp4"
-        ok, findings = qc(candidate, plan["duracao"], (w, h), goal)
+        ok, findings = qc(candidate, plan["duracao"], (w, h), goal,
+                         (load_obj(p).get("manifest_" + target + "-candidate") or {}).get("frames"))
         if ok:
             with executor.promoting():  # never publish after a cancel; ordered against request_cancel
                 candidate.replace(p / f"{target}.mp4")

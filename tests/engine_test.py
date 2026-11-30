@@ -156,6 +156,16 @@ check("recriação automática só envia consentimento explícito (=== true)", "
       and "consent_text_ai:r.consent_text_ai===true" in tpl and "consent_vision:r.consent_vision===true" in tpl)
 check("troca de versão redesenha player e timeline", "current=k;renderStage();renderStrip()" in tpl)
 
+# ---------------------------------------------------------------- Reviewer: exact frames (architect audit A03)
+import auto  # noqa: E402
+qcf = WORK / "qc30.mp4"
+sh(["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", "testsrc2=size=320x568:r=30:d=2", "-f", "lavfi", "-i", "sine=frequency=440:duration=2",
+    "-pix_fmt", "yuv420p", "-c:v", "libx264", "-preset", "ultrafast", "-shortest", str(qcf)])
+ok60, f60 = auto.qc(qcf, 2.0, (320, 568), None, 60)
+ok61, f61 = auto.qc(qcf, 2.0, (320, 568), None, 61)
+check("Reviewer aprova quando os quadros batem com o manifesto", ok60, f60)
+check("Reviewer reprova um único quadro de diferença", (not ok61) and any("quadros" in x for x in f61), f61)
+
 # ---------------------------------------------------------------- resolve (frames)
 m60 = [{"id": "s", "duration": 5.0, "fps": 60, "width": 1920, "height": 1080, "audio": True}]
 man = engine.resolve([{"arquivo": "s", "inicio": 3.0, "duracao": 1.5, "velocidade": 0.5, "transicao": "dissolve", "dur_transicao": 0.6},
