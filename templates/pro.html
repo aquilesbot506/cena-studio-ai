@@ -1,0 +1,43 @@
+{% extends "base.html" %}
+{% block title %}Editor PRO — CENA Studio AI{% endblock %}
+{% block heading %}Editor PRO{% endblock %}
+{% block content %}
+<div class="panel">
+  <h2>{{ project.name }} — Editor PRO</h2>
+  <p>Motor licenciado externo (Claude + editor-video). Envie o material para o computador editor, revise a amostra e importe o resultado. O motor não está incluído neste servidor.</p>
+  <p><a class="btn" href="/project/{{ pid }}">Voltar ao projeto</a> <a class="btn primary" href="/api/pro/{{ pid }}/bundle">Baixar filmagens e briefing</a></p>
+  <p>No computador com o EDIT IA PRO instalado, execute o assistente <code>tools/pro-runner.py</code> com o ZIP baixado ou abra a pasta extraída no Claude Code e peça para ler BRIEFING.md e projeto-cena.json.</p>
+  <form id="import" enctype="multipart/form-data">
+    <label for="video">Importar prévia ou vídeo final (MP4)</label>
+    <input id="video" name="video" type="file" accept=".mp4" required>
+    <button class="primary" type="submit">Salvar nova versão</button>
+  </form>
+  <p id="status" role="status"></p>
+</div>
+<div class="panel">
+  <h2>Versões externas</h2>
+  <p>Estas versões são independentes dos renders automáticos. Confira qualidade, áudio e resolução antes de postar.</p>
+  {% for v in versions %}
+  <div style="margin: 16px 0">
+    <video controls preload="metadata" style="max-width:100%;max-height:440px" src="/api/pro/{{ pid }}/video/{{ v.stem }}"></video>
+    <p><a class="btn" href="/api/pro/{{ pid }}/video/{{ v.stem }}?download=1">Baixar versão {{ v.stem[:8] }}</a></p>
+  </div>
+  {% else %}<p>Nenhuma versão externa importada.</p>{% endfor %}
+</div>
+{% endblock %}
+{% block scripts %}
+<script>
+document.getElementById('import').addEventListener('submit',async e=>{
+  e.preventDefault();
+  const status=document.getElementById('status'), btn=e.target.querySelector('button');
+  btn.disabled=true; status.textContent='Enviando e validando vídeo...';
+  try {
+    const r=await fetch('/api/pro/'+{{ pid|tojson }}+'/import',{method:'POST',headers:{'X-Studio-CSRF':document.querySelector('meta[name=csrf]').content},body:new FormData(e.target)});
+    if(!r.ok) throw new Error('Importação recusada ('+r.status+'). Verifique arquivo, duração e proporção.');
+    const data=await r.json();
+    status.textContent='Versão salva: '+data.width+' × '+data.height;
+    location.reload();
+  }catch(err){status.textContent=err.message;btn.disabled=false;}
+});
+</script>
+{% endblock %}
