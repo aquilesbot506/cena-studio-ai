@@ -5,9 +5,11 @@ Ordem atual (a partir de 0.4.x; revisada com o arquiteto):
 - 0.5.0 — Automatic Creative Editing (implementado; validação no servidor pendente). Próximos incrementos: CENA VFX, Reviewer por IA, legendas sincronizadas por transcrição, trilha automática, workers externos.
 - 0.5.1 — Production Stability (implementado).
 - 0.6.0 — Creative Engine + nova interface (implementado; antecipado a pedido do usuário: análise de batidas da 0.5.2 incluída).
-- 0.5.2 — Music Intelligence (parcial na 0.6.0: BPM e corte na batida; falta escolha de trecho da trilha e ducking).
+- 0.6.1 — Direção audiovisual: funções narrativas, análise de movimento de câmera por plano, equalização de exposição, câmera lenta por fps, confiança do BPM, manifesto de renderização em quadros, montagem em blocos (implementado).
+- 0.6.2 — Music Intelligence completa: frases musicais, drops e pausas; escolha do trecho da trilha; ducking sob falas.
+- 0.6.3 — Reference Studio (antecipado pelo arquiteto): vídeo de referência → perfil de edição reutilizável (duração de planos, ritmo, enquadramentos, paleta, transições, densidade de texto), sem copiar o conteúdo da referência.
+- 0.6.4 — Color matching entre câmeras e sound design avançado.
 - 0.5.3 — Speech Intelligence & Captions (whisper.cpp sem AVX ou Faster-Whisper existente; benchmark antes).
-- 0.6.0 — Reference Studio.
 - 0.7.0 — Professional Timeline.
 - 0.8.0 — VFX Studio (máscaras, tracking).
 - 0.9.0 — Redesign profissional e otimização.

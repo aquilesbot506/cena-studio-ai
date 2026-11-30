@@ -1,0 +1,186 @@
+#!/usr/bin/env python3
+"""Creative engine / direction / music tests (offline, synthetic media).
+
+Covers the v0.6.1 audit items: timeline resolved in frames (manifest == real output), block assembly
+(no FFmpeg pass with more than BLOCK+1 inputs), slow motion by frame rate without breaking the source range,
+camera-movement detection (moving shots get no digital move), direction grammar (mostly motivated cuts,
+no experimental transitions in premium modes), music confidence and loop-aware beats, real-width text.
+
+Usage: python3 tests/engine_test.py   (exit 0 = all passed)
+"""
+import json
+import math
+import struct
+import subprocess
+import sys
+import tempfile
+import wave
+from pathlib import Path
+
+REPO = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(REPO))
+import creative_engine as engine  # noqa: E402
+import direction  # noqa: E402
+import fontmetrics  # noqa: E402
+import music  # noqa: E402
+
+FAILED = []
+WORK = Path(tempfile.mkdtemp(prefix="cena-engine-"))
+
+
+def check(name, cond, detail=""):
+    print(("PASS " if cond else "FAIL ") + name + ("" if cond else f" — {detail}"))
+    if not cond: FAILED.append(name)
+
+
+def sh(args):
+    return subprocess.run(args, capture_output=True, check=True).stdout
+
+
+CALLS = []
+
+
+def run(args, timeout=1800):
+    CALLS.append(args)
+    return subprocess.run(args, capture_output=True, check=True, timeout=timeout).stdout
+
+
+def clip(name, src, seconds, fps=30, audio=True):
+    path = WORK / name
+    args = ["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", f"{src}:d={seconds}:r={fps}"]
+    if audio: args += ["-f", "lavfi", "-i", f"sine=frequency=440:duration={seconds}"]
+    args += ["-pix_fmt", "yuv420p", "-c:v", "libx264", "-preset", "ultrafast", "-shortest", str(path)]
+    sh(args)
+    return path
+
+
+# ---------------------------------------------------------------- camera movement
+static = clip("static.mp4", "testsrc2=size=640x360", 4)
+# A pan: a wide test pattern scrolled horizontally (camera movement), and a flicker (light change, no movement).
+moving = WORK / "moving.mp4"
+sh(["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", "testsrc2=size=1920x360:d=4:r=30", "-vf",
+    "crop=640:360:x='min(1280,t*240)':y=0", "-pix_fmt", "yuv420p", "-c:v", "libx264", "-preset", "ultrafast", str(moving)])
+flicker = WORK / "flicker.mp4"
+sh(["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", "testsrc2=size=640x360:d=4:r=30", "-vf",
+    "eq=brightness='0.25*sin(t*12)':eval=frame", "-pix_fmt", "yuv420p", "-c:v", "libx264", "-preset", "ultrafast", str(flicker)])
+s_static = direction.shot_stats(run, static, 0.5, 2)
+s_moving = direction.shot_stats(run, moving, 0.5, 2)
+s_flicker = direction.shot_stats(run, flicker, 0.5, 2)
+check("plano parado detectado como parado", s_static and s_static["camera"] == "static", s_static)
+check("panorâmica detectada como movimento de câmera", s_moving and s_moving["camera"] == "moving", s_moving)
+check("variação de luz (LED) não é movimento de câmera", s_flicker and s_flicker["camera"] == "static", s_flicker)
+
+# ---------------------------------------------------------------- exposure matching
+dark = {"brilho": 50, "contraste": 30, "saturacao": 20, "camera": "static"}
+mid = {"brilho": 120, "contraste": 30, "saturacao": 20, "camera": "static"}
+g = direction.match_exposure([dark, mid, mid, None])
+check("equalização de exposição clareia o plano escuro e mantém os demais", g[0] and g[0] > 1.05 and g[1] is None and g[3] is None, g)
+
+# ---------------------------------------------------------------- text by real width
+fpath = engine.font("SemiBold")
+long = "Estrutura completa de palco, som, iluminação e painéis de LED para eventos corporativos e festivais"
+lines, size = engine.text_layout(long, 540, 960, "rise")
+widest = max(fontmetrics.text_width(fpath, ln, size) for ln in lines)
+check("texto quebrado pela largura real, sem cortar palavras", len(lines) <= 3 and widest <= 540 * 0.8 + 1 and " ".join(lines) == " ".join(long.split()), (lines, widest, size))
+cta, _ = engine.text_layout("Fale com a CENA Produções hoje mesmo", 320, 568, "rise", "Medium", base=16, max_lines=2)
+check("quebra equilibrada (sem palavra órfã)", len(cta) == 1 or min(len(x) for x in cta) >= 0.5 * max(len(x) for x in cta), cta)
+
+# ---------------------------------------------------------------- music
+def click_track(path, bpm, seconds, noise=False):
+    sr = 22050
+    with wave.open(str(path), "wb") as wv:
+        wv.setnchannels(1); wv.setsampwidth(2); wv.setframerate(sr)
+        out = bytearray(); period = 60 / bpm; seed = 12345
+        for i in range(sr * seconds):
+            t = i / sr
+            if noise:
+                seed = (seed * 1103515245 + 12345) & 0x7FFFFFFF
+                v = ((seed / 0x7FFFFFFF) - 0.5) * 0.6
+            else:
+                ph = t % period
+                v = 0.8 * math.exp(-ph * 30) * math.sin(2 * math.pi * 70 * t) + 0.03 * math.sin(2 * math.pi * 330 * t)
+            out += struct.pack("<h", int(max(-1, min(1, v)) * 30000))
+        wv.writeframes(bytes(out))
+    return path
+
+
+info = music.analyze(run, click_track(WORK / "clk.wav", 128, 12))
+check("BPM de trilha regular", info and abs(info["bpm"] - 128) < 1.5, info and info["bpm"])
+check("confiança alta em pulsação regular", info and info["confidence"] >= music.MIN_CONFIDENCE, info and info["confidence"])
+noise = music.analyze(run, click_track(WORK / "noise.wav", 128, 12, noise=True))
+check("confiança baixa em trilha sem pulsação", noise is None or noise["confidence"] < music.MIN_CONFIDENCE, noise and noise["confidence"])
+beats, strong, energy = music.looped(info, 30)
+check("batidas seguem o loop real da trilha (sem extrapolar)", beats and beats[-1] >= 29 and all(b2 > b1 for b1, b2 in zip(beats, beats[1:])) and
+      any(abs(b - (info["beats"][0] + info["duration"])) < 1e-3 for b in beats), beats[:3])
+media = [{"id": "a", "duration": 60.0, "fps": 30, "width": 1920, "height": 1080, "audio": True}]
+cuts = [{"arquivo": "a", "inicio": float(i * 3), "duracao": 2.0} for i in range(12)]
+snapped = music.snap_cuts(cuts, beats, {"a": media[0]}, 20.0, [4, 2, 8])
+check("sincronização completa a duração pedida", abs(sum(c["duracao"] for c in snapped) - 20.0) < 0.05, sum(c["duracao"] for c in snapped))
+soft = music.soft_snap(cuts[:6], beats, {"a": media[0]})
+check("ajuste suave (Commercial) preserva a duração total", abs(sum(c["duracao"] for c in soft) - 12.0) < 1e-6)
+
+# ---------------------------------------------------------------- direction grammar
+media2 = [{"id": f"m{k}", "duration": 30.0, "fps": 30, "width": 1920, "height": 1080, "audio": True} for k in range(4)]
+plan = {"cortes": [{"arquivo": f"m{i % 4}", "inicio": float(i), "duracao": 1.8} for i in range(24)]}
+engine.treat(plan, "cinematic", media2, None, None, (1080, 1920))
+trs = [c["transicao"] for c in plan["cortes"][:-1]]
+roles = [c["papel"] for c in plan["cortes"]]
+check("Cinematic: maioria de cortes secos motivados", trs.count("cut") / len(trs) >= 0.6, trs)
+check("modos premium sem efeitos experimentais", not {"circleopen", "pixelize", "radial"} & set(trs), set(trs))
+check("papéis narrativos: gancho, clímax, respiro e encerramento", roles[0] == "gancho" and roles[-1] == "encerramento" and "climax" in roles and roles[-2] == "respiro", roles)
+check("transição para o respiro é dissolve", plan["cortes"][-3]["transicao"] == "dissolve", plan["cortes"][-3]["transicao"])
+plan2 = {"cortes": [{"arquivo": "m0", "inicio": 1.0, "duracao": 2.0, "camera": "moving", "movimento": "push_in"},
+                    {"arquivo": "m1", "inicio": 1.0, "duracao": 2.0}]}
+engine.treat(plan2, "social", media2, None, None, (540, 960))
+check("plano com movimento original não recebe movimento digital", plan2["cortes"][0]["movimento"] == "static")
+lowres = [{"id": "m0", "duration": 30.0, "fps": 30, "width": 640, "height": 360, "audio": True}]
+plan3 = {"cortes": [{"arquivo": "m0", "inicio": 1.0, "duracao": 2.0}, {"arquivo": "m0", "inicio": 5.0, "duracao": 2.0}]}
+engine.treat(plan3, "social", lowres, None, None, (1080, 1920))
+check("sem zoom digital quando a resolução de origem é insuficiente", all(c["movimento"] == "static" for c in plan3["cortes"]))
+check("câmera lenta pela taxa de quadros", engine.slowmo_speed(60) == 0.5 and engine.slowmo_speed(48) == 0.625 and engine.slowmo_speed(30) == 1.0)
+
+# ---------------------------------------------------------------- resolve (frames)
+m60 = [{"id": "s", "duration": 5.0, "fps": 60, "width": 1920, "height": 1080, "audio": True}]
+man = engine.resolve([{"arquivo": "s", "inicio": 3.0, "duracao": 1.5, "velocidade": 0.5, "transicao": "dissolve", "dur_transicao": 0.6},
+                      {"arquivo": "s", "inicio": 4.0, "duracao": 1.0}], m60)
+c0 = man["cortes"][0]
+check("câmera lenta sem material suficiente recua o início em vez de acelerar", c0["velocidade"] == 0.5 and c0["inicio"] + (c0["frames"] + c0["transicao_frames"]) / 30 * 0.5 <= 5.0 + 1e-6, c0)
+seq = [{"arquivo": "s", "inicio": 0.0, "duracao": 0.333} for _ in range(30)]
+man = engine.resolve(seq, [{"id": "s", "duration": 5.0, "fps": 30}])
+check("timeline quantizada sem deriva acumulada", man["frames"] == round(0.333 * 30 * 30), man["frames"])
+
+# ---------------------------------------------------------------- full render: blocks + manifest == output
+LOOKS = {"Natural": "eq=contrast=1.02", "Cinematic Contrast": "eq=contrast=1.1"}
+src = [clip(f"c{k}.mp4", f"testsrc2=size=1280x720", 6, fps=60 if k == 1 else 30, audio=k != 2) for k in range(3)]
+proj = WORK / "proj"; (proj / "originals").mkdir(parents=True)
+media3 = []
+for k, pth in enumerate(src):
+    dst = proj / "originals" / pth.name; dst.write_bytes(pth.read_bytes())
+    media3.append({"id": pth.name, "duration": 6.0, "fps": 60 if k == 1 else 30, "width": 1280, "height": 720, "audio": k != 2})
+plan = {"titulo": "Teste de montagem em blocos", "cortes": [{"arquivo": media3[i % 3]["id"], "inicio": round(0.3 * (i % 5), 2), "duracao": 0.9} for i in range(14)]}
+engine.treat(plan, "social", media3, None, None, (320, 568))
+work = proj / "work"; work.mkdir()
+(work / "title.txt").write_text("Teste de montagem em blocos", encoding="utf-8")
+CALLS.clear()
+ctx = {"run": run, "change": lambda *a, **k: None, "looks": LOOKS}
+project = {"look": "Natural", "sound_text": {"text_enabled": True, "color": "#e53945"},
+           "end_card": {"name": "CENA", "cta": "Fale com a CENA Produções hoje mesmo", "color": "#e53945", "work": work}}
+plan["cortes"][3]["texto"] = "Valorização técnica do painel de LED"
+joined, total = engine.render(ctx, proj, project, plan, media3, work, 320, 568, "preview", "1", work / "title.txt")
+info = json.loads(sh(["ffprobe", "-v", "error", "-count_frames", "-select_streams", "v:0", "-show_entries", "stream=nb_read_frames",
+                      "-show_entries", "format=duration", "-of", "json", str(joined)]))
+frames = int(info["streams"][0]["nb_read_frames"])
+check("vídeo final tem exatamente os quadros do manifesto", frames == plan["manifest"]["frames"], (frames, plan["manifest"]["frames"]))
+check("manifesto gravado no trabalho", (work / "render_manifest.json").is_file())
+inputs = [sum(1 for a in c if a == "-i") for c in CALLS if c[0] == "ffmpeg" and "-filter_complex_script" in c]
+check("montagem em blocos: nenhuma passada com mais de BLOCK entradas (+ logo)", inputs and max(inputs) <= engine.BLOCK + 1 and len(inputs) >= 2, inputs)
+dec = [c for c in CALLS if c[0] == "ffmpeg" and "-filter_complex_script" in c]
+check("decodificadores de entrada limitados a 1 thread", all(c[c.index("-i") - 2:c.index("-i")] == ["-threads", "1"] for c in dec))
+seg_calls = [c for c in CALLS if c[0] == "ffmpeg" and any(str(x).startswith(str(work / "seg-")) for x in c)]
+slow = [c for c in seg_calls if any("setpts=" in str(x) and "*PTS" in str(x) and "STARTPTS" not in str(x) for x in c)]
+check("áudio ambiente não é desacelerado na câmera lenta", all(not any("atempo" in str(x) for x in c) for c in seg_calls))
+print(f"(segmentos em câmera lenta: {len(slow)})")
+
+print()
+print("OK" if not FAILED else "FALHAS: " + ", ".join(FAILED))
+sys.exit(1 if FAILED else 0)

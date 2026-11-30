@@ -28,6 +28,7 @@ import subprocess
 import executor
 import creative_engine as engine
 import music as musiclib
+import direction
 import time
 import uuid
 from flask import Blueprint, abort, jsonify, request
@@ -190,7 +191,7 @@ def run_auto(app, root, p, project, media, ctx):
         music_info = None
         if track:
             cached = project.get("music_info") or {}
-            if cached.get("file") == track["id"]:
+            if cached.get("file") == track["id"] and cached.get("algo") == musiclib.ALGO:
                 music_info = cached
             else:
                 try:
@@ -201,8 +202,16 @@ def run_auto(app, root, p, project, media, ctx):
                     tracker.step("music")["warning"] = str(e)[-200:]
             if music_info:
                 change(p, music_info=music_info)
-                tracker.finish("music", summary=f"Trilha \"{track['name']}\": {music_info['bpm']} BPM, {len(music_info['beats'])} batidas, {len(music_info['strong'])} pontos fortes. Cortes serão sincronizados à batida.",
-                               output={"bpm": music_info["bpm"], "batidas": len(music_info["beats"])})
+                conf = music_info.get("confidence", 0)
+                if conf < musiclib.MIN_CONFIDENCE:
+                    note = "pulsação irregular: a montagem mantém o ritmo narrativo e não força cortes na batida"
+                elif mode_key == "commercial":
+                    note = "narrativa primeiro: cortes apenas ajustados à batida mais próxima (±0,25 s)"
+                else:
+                    note = "cortes sincronizados à batida, com planos mais longos na abertura e no respiro e mais curtos no clímax"
+                tracker.finish("music", summary=f"Trilha \"{track['name']}\": {music_info['bpm']} BPM (confiança {round(100 * conf)}%), {len(music_info['beats'])} batidas, {len(music_info['strong'])} pontos fortes; {note}.",
+                               output={"bpm": music_info["bpm"], "batidas": len(music_info["beats"]), "confianca": conf})
+                if conf < musiclib.MIN_CONFIDENCE: music_info = {**music_info, "unreliable": True}
             else:
                 tracker.finish("music", "fallback", "Não foi possível detectar o ritmo da trilha; ritmo pela gramática do modo.")
         else:
@@ -294,10 +303,14 @@ def run_auto(app, root, p, project, media, ctx):
                            "Priorize trechos próximos aos quadros com melhor nota e descarte os marcados para descartar. "
                            "Quando não houver observações, você só tem metadados: não descreva o conteúdo visual. "
                            "DIREÇÃO CRIATIVA: inclua 'conceito' (uma frase com a ideia visual do filme) e, em cada corte, "
+                           f"'papel' em {direction.ROLES} (função narrativa do plano), 'motivacao' (por que este plano e este tratamento, uma frase), "
                            f"'movimento' em {sorted(engine.MOTIONS)}, 'transicao' (para o próximo corte) em "
-                           f"{[t for t, _ in engine.GRAMMAR[mode_key]['transitions']]} e 'texto_anim' em {sorted(engine.TEXT_ANIMS)}. "
-                           "Varie movimentos e transições com intenção: abertura forte (gancho nos 2 primeiros segundos), "
-                           "crescendo no meio, respiro antes do final, plano de impacto no fechamento. Não repita o mesmo movimento em cortes seguidos. "
+                           f"{['cut'] + sorted({t for v in engine.GRAMMAR[mode_key]['classes'].values() for t, _ in v})} e 'texto_anim' em {sorted(engine.TEXT_ANIMS)}. "
+                           "Pense como diretor de aftermovie, não como catálogo de efeitos: a maioria das passagens deve ser corte seco motivado; "
+                           "use transição só quando houver motivo (mudança de tempo, respiro, fechamento). Movimento digital ('push_in' etc.) só em planos "
+                           "parados; plano que já tem movimento de câmera (gimbal, drone, travelling) fica 'static'. Estrutura: gancho com a imagem mais forte "
+                           "nos 2 primeiros segundos, contexto (plano aberto), desenvolvimento (médios e detalhes, valorização técnica de LED, som, luz), "
+                           "crescendo com cortes cada vez mais curtos, clímax nos momentos mais intensos, respiro com plano longo e sem efeito, encerramento. "
                            + (f"A trilha tem {music_info['bpm']} BPM: durações em múltiplos de {round(60 / music_info['bpm'], 3)} s. " if music_info else "")
                            + "Português brasileiro.")
             payload = {**brief, "midia": [{k: m[k] for k in ("id", "name", "duration", "width", "height", "audio")} for m in media],
@@ -337,13 +350,53 @@ def run_auto(app, root, p, project, media, ctx):
                            {"cortes": len(plan["cortes"]), "fonte": "local"})
 
         plan = validate(tidy_tail(plan, media, max(lo, 2.0)), media, goal)
-        if music_info:
-            by_id = {m["id"]: m for m in media}
-            snapped = musiclib.snap_cuts(plan["cortes"], music_info["beats"], by_id, goal, engine.GRAMMAR[mode_key]["beats_per_cut"])
+        by_id = {m["id"]: m for m in media}
+        g = engine.GRAMMAR[mode_key]
+        reliable = bool(music_info) and not music_info.get("unreliable")
+        energy = musiclib.looped(music_info, goal)[2] if music_info else None
+        direction.assign_roles(plan["cortes"], energy, musiclib.climax_window(energy, goal) if reliable else None)
+        if reliable and mode_key != "commercial":
+            beats = musiclib.looped(music_info, goal + 30)[0]
+            per_cut = [g["beats"].get(c["papel"], 4) for c in plan["cortes"]]
+            snapped = musiclib.snap_cuts(plan["cortes"], beats, by_id, goal, per_cut)
             if snapped is not plan["cortes"]:
                 plan = validate({**plan, "cortes": snapped}, media, goal)
-                tracker.step("editor")["summary"] = tracker.step("editor").get("summary", "") + f" Re-cronometrado na batida ({music_info['bpm']} BPM)."
-                tracker.save()
+                tracker.step("editor")["summary"] = tracker.step("editor").get("summary", "") + f" Re-cronometrado na batida ({music_info['bpm']} BPM) por função narrativa."
+        elif reliable:
+            plan = validate({**plan, "cortes": musiclib.soft_snap(plan["cortes"], musiclib.looped(music_info, goal + 30)[0], by_id)}, media, goal)
+            tracker.step("editor")["summary"] = tracker.step("editor").get("summary", "") + " Passagens ajustadas à batida mais próxima."
+        else:
+            shaped = shape_durations(plan["cortes"], by_id, g["seconds"], lo)
+            if shaped:
+                plan = validate({**plan, "cortes": shaped}, media, goal)
+                tracker.step("editor")["summary"] = tracker.step("editor").get("summary", "") + " Ritmo por função narrativa: planos longos no contexto e no respiro, curtos no crescendo e no clímax."
+        plan = validate(tidy_tail(plan, media, max(lo, 2.0)), media, goal)
+        if source == "local":
+            for c in plan["cortes"]: c.pop("papel", None)   # positions changed: roles are re-derived
+        direction.assign_roles(plan["cortes"], energy, musiclib.climax_window(energy, sum(c["duracao"] for c in plan["cortes"])) if reliable else None)
+        tracker.save()
+
+        # ---- Shot analysis: exposure and original camera movement per cut (feeds Colorist and Motion)
+        shots = []
+        for c in plan["cortes"]:
+            executor.check()
+            shots.append(direction.shot_stats(run, p / "originals" / c["arquivo"], c["inicio"], c["duracao"]))
+        if source == "local" and len(plan["cortes"]) >= 6:
+            # The strongest shot that is not the hook goes to the first climax slot (when its clip can hold it).
+            ci = next((i for i, c in enumerate(plan["cortes"]) if c["papel"] == "climax"), None)
+            cand = [i for i in range(2, len(plan["cortes"]) - 2) if i != ci]
+            if ci is not None and cand:
+                bi = max(cand, key=lambda i: direction.shot_score(shots[i]))
+                if direction.shot_score(shots[bi]) > direction.shot_score(shots[ci]):
+                    a, b = plan["cortes"][ci], plan["cortes"][bi]
+                    if by_id[b["arquivo"]]["duration"] - b["inicio"] >= a["duracao"] and by_id[a["arquivo"]]["duration"] - a["inicio"] >= b["duracao"]:
+                        for k in ("arquivo", "inicio", "intencao"): a[k], b[k] = b[k], a[k]
+                        shots[ci], shots[bi] = shots[bi], shots[ci]
+        gammas = direction.match_exposure(shots)
+        for c, st, gm in zip(plan["cortes"], shots, gammas):
+            if st: c["camera"] = st["camera"]
+            if gm: c["correcao"] = {"gamma": gm}
+            else: c.pop("correcao", None)
 
         # ---- Colorist
         tracker.start("colorist")
@@ -361,7 +414,8 @@ def run_auto(app, root, p, project, media, ctx):
             elif sat < 18 and mode is not MODES["commercial"]: look, reason = "Warm Cinema", f"cores apagadas ({stats}); aquece a imagem"
             elif c < 35 and mode is not MODES["commercial"]: look, reason = "Cinematic Contrast", f"baixo contraste ({stats})"
             else: reason = f"{stats}: mantido o padrão do modo"
-            if spread > 90: reason += "; atenção: grande variação de exposição entre cenas (correção por clipe ainda não implementada)"
+            matched = sum(1 for c in plan["cortes"] if c.get("correcao"))
+            if matched: reason += f"; exposição equalizada em {matched} plano(s) antes do look (gamma por clipe, altas luzes e cores do LED preservadas)"
         if opts.get("look") in ctx["looks"]: look, reason = opts["look"], "escolhido pelo usuário"
         tracker.finish("colorist", summary=f"{look} — {reason}.", output={"look": look})
 
@@ -394,7 +448,9 @@ def run_auto(app, root, p, project, media, ctx):
                 t0 += c["duracao"]
         # The CTA lives on the branded end card, not as one more scene text.
         if opts.get("cta") and cuts[-1].get("texto") == opts["cta"]: cuts[-1]["texto"] = ""
-        engine.treat(plan, mode_key, media, music_info)
+        fw, fh = ctx["formats"][project["format"]]
+        if opts.get("render", "preview") == "preview": fw, fh = fw // 2, (fh // 4) * 2
+        engine.treat(plan, mode_key, media, music_info if reliable else None, shots, (fw, fh))
         end_card = {"name": (brand or {}).get("name") or "CENA", "cta": str(opts.get("cta") or "")[:80], "color": color,
                     "logo": str(app.extensions["cena_brand_logo"](brand["id"])) if brand and brand.get("logo") else None}
         texts = sum(1 for c in cuts if c.get("texto"))
@@ -445,7 +501,10 @@ def run_auto(app, root, p, project, media, ctx):
             with executor.promoting():  # never publish after a cancel; ordered against request_cancel
                 candidate.replace(p / f"{target}.mp4")
                 dl = dict(load_obj(p).get("deliverable") or {}); dl.pop(target, None)
-                change(p, deliverable=dl, **{target + "_available": True, target + "_candidate": False, target + "_overlay": overlay})
+                cur = load_obj(p)
+                change(p, deliverable=dl, **{target + "_available": True, target + "_candidate": False, target + "_overlay": overlay,
+                                             "manifest_" + target: cur.get("manifest_" + target + "-candidate"),
+                                             "version_" + target: cur.get("version_" + target + "-candidate")})
             tracker.finish("reviewer", "done", "Aprovado e publicado. " + " ".join(findings), {"ok": True, "achados": findings})
         else:
             change(p, **{target + "_candidate": True})
@@ -477,6 +536,27 @@ def run_auto(app, root, p, project, media, ctx):
         tracker.data.update(status="error", finished=time.time())
         tracker.save()
         raise
+
+
+def shape_durations(cuts, by_id, seconds, lo):
+    """Rhythm without a reliable pulse: scale each cut by its role's weight (long context and breath, short
+    crescendo and climax), keeping the total and every clip's available material."""
+    if len(cuts) < 4: return None
+    total = sum(c["duracao"] for c in cuts)
+    want = [c["duracao"] * seconds.get(c.get("papel"), 1.0) for c in cuts]
+    k = total / (sum(want) or 1)
+    out, acc = [], 0.0
+    for c, d in zip(cuts, want):
+        room = by_id[c["arquivo"]]["duration"] - c["inicio"]
+        nd = round(max(min(lo, c["duracao"]) * 0.6, min(room, d * k)), 3)
+        out.append({**c, "duracao": nd}); acc += nd
+    diff = total - acc
+    for c in reversed(out):  # give back / take the rounding difference where the clip allows it
+        room = by_id[c["arquivo"]]["duration"] - c["inicio"]
+        nd = min(room, max(0.6, c["duracao"] + diff))
+        diff -= nd - c["duracao"]; c["duracao"] = round(nd, 3)
+        if abs(diff) < 1e-3: break
+    return out
 
 
 def tidy_tail(plan, media, lo):

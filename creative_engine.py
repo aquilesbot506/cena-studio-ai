@@ -10,6 +10,7 @@ otherwise from a deterministic per-mode visual grammar. Everything renders with 
 """
 import math
 import shutil
+from pathlib import Path
 import subprocess
 import textwrap
 
@@ -22,23 +23,44 @@ PT = {"fade": "fusão", "fadeblack": "fusão no preto", "fadewhite": "flash bran
       "smoothleft": "deslize", "smoothright": "deslize", "smoothup": "deslize", "slideleft": "empurrar", "slideup": "empurrar",
       "circleopen": "íris", "zoomin": "zoom", "pixelize": "pixelização", "wipeleft": "cortina", "radial": "radial", "hblur": "desfoque"}
 
+# Direction grammar. Transitions are chosen by *class* with a target distribution per mode (most boundaries are
+# motivated hard cuts), and the narrative role of each cut overrides the distribution: a dissolve into the
+# breath, a fade to black into the closing, hard cuts through the climax. Shot lengths come from the role
+# (in beats when the music has a reliable pulse). Experimental effects (iris, pixelize, radial) are not used.
 GRAMMAR = {
     "cinematic": {
-        "transitions": [("dissolve", 0.6), ("cut", 0), ("fadeblack", 0.7), ("smoothleft", 0.5), ("cut", 0), ("circleopen", 0.6)],
-        "motions": ["push_in", "pan_right", "pull_out", "push_in", "pan_left", "static"],
-        "beats_per_cut": [4, 4, 2, 4, 8, 4], "text_anim": "rise", "slowmo_every": 3,
-        "finish": {"letterbox": True, "vignette": True, "grain": 5}, "look": "Cinematic Contrast",
+        "mix": {"cut": 0.75, "motion": 0.15, "soft": 0.08, "impact": 0.02},
+        "classes": {"motion": [("smoothleft", 0.5), ("smoothright", 0.5), ("smoothup", 0.45)],
+                    "soft": [("dissolve", 0.6)], "impact": [("fadewhite", 0.12)]},
+        "into": {"respiro": ("dissolve", 0.7), "encerramento": ("fadeblack", 0.6)},
+        "beats": {"gancho": 4, "contexto": 8, "desenvolvimento": 4, "valorizacao": 4, "crescendo": 2, "climax": 2, "respiro": 8, "encerramento": 8},
+        "seconds": {"gancho": 1.0, "contexto": 1.3, "desenvolvimento": 1.0, "valorizacao": 1.1, "crescendo": 0.75, "climax": 0.65, "respiro": 1.5, "encerramento": 1.4},
+        "moves": {"gancho": ["push_in"], "contexto": ["pull_out", "static"], "desenvolvimento": ["push_in", "pan_right", "static", "pan_left"],
+                  "valorizacao": ["push_in"], "crescendo": ["push_in", "pan_left", "pan_right"], "climax": ["static", "push_in"],
+                  "respiro": ["static"], "encerramento": ["pull_out"]},
+        "zoom": 0.06, "slowmo_roles": {"respiro", "valorizacao", "climax"}, "text_anim": "rise",
+        "finish": {"letterbox": True, "vignette": True, "grain": 4}, "look": "Cinematic Contrast",
     },
     "commercial": {
-        "transitions": [("smoothleft", 0.35), ("cut", 0), ("slideup", 0.35), ("fade", 0.3), ("cut", 0), ("smoothright", 0.35)],
-        "motions": ["push_in", "static", "pan_right", "push_in", "pan_left", "static"],
-        "beats_per_cut": [4, 4, 8, 4], "text_anim": "slide", "slowmo_every": 0,
+        "mix": {"cut": 0.70, "motion": 0.20, "soft": 0.10, "impact": 0.0},
+        "classes": {"motion": [("smoothleft", 0.35), ("smoothright", 0.35), ("slideup", 0.35)], "soft": [("fade", 0.3)], "impact": [("fade", 0.3)]},
+        "into": {"encerramento": ("fade", 0.4)},
+        "beats": {"gancho": 4, "contexto": 8, "desenvolvimento": 4, "valorizacao": 8, "crescendo": 4, "climax": 4, "respiro": 8, "encerramento": 8},
+        "seconds": {"gancho": 1.0, "contexto": 1.2, "desenvolvimento": 1.0, "valorizacao": 1.3, "crescendo": 0.9, "climax": 0.9, "respiro": 1.3, "encerramento": 1.3},
+        "moves": {"gancho": ["push_in"], "contexto": ["static"], "desenvolvimento": ["static", "push_in"], "valorizacao": ["push_in"],
+                  "crescendo": ["push_in", "static"], "climax": ["static", "push_in"], "respiro": ["static"], "encerramento": ["static"]},
+        "zoom": 0.05, "slowmo_roles": set(), "text_anim": "slide",
         "finish": {"letterbox": False, "vignette": True, "grain": 0}, "look": "Natural",
     },
     "social": {
-        "transitions": [("cut", 0), ("fadewhite", 0.15), ("cut", 0), ("zoomin", 0.25), ("slideleft", 0.2), ("cut", 0), ("pixelize", 0.2)],
-        "motions": ["punch", "push_in", "pan_left", "punch", "pull_out", "pan_right"],
-        "beats_per_cut": [2, 2, 1, 2, 4, 2], "text_anim": "pop", "slowmo_every": 4,
+        "mix": {"cut": 0.65, "motion": 0.20, "soft": 0.0, "impact": 0.15},
+        "classes": {"motion": [("slideleft", 0.2), ("zoomin", 0.25), ("smoothup", 0.2)], "soft": [("fade", 0.2)], "impact": [("fadewhite", 0.12)]},
+        "into": {"respiro": ("fade", 0.25)},
+        "beats": {"gancho": 2, "contexto": 4, "desenvolvimento": 2, "valorizacao": 2, "crescendo": 1, "climax": 1, "respiro": 4, "encerramento": 4},
+        "seconds": {"gancho": 0.8, "contexto": 1.0, "desenvolvimento": 0.8, "valorizacao": 0.9, "crescendo": 0.6, "climax": 0.5, "respiro": 1.2, "encerramento": 1.2},
+        "moves": {"gancho": ["punch"], "contexto": ["pull_out"], "desenvolvimento": ["push_in", "pan_left", "pan_right"], "valorizacao": ["push_in"],
+                  "crescendo": ["punch", "push_in"], "climax": ["punch", "static"], "respiro": ["push_in"], "encerramento": ["pull_out"]},
+        "zoom": 0.10, "slowmo_roles": {"respiro", "climax"}, "text_anim": "pop",
         "finish": {"letterbox": False, "vignette": False, "grain": 0}, "look": "Cinematic Contrast",
     },
 }
@@ -94,45 +116,91 @@ def mode_of(project):
     return req if req in GRAMMAR else STYLE_TO_MODE.get(project.get("style"), "cinematic")
 
 
-def treat(plan, mode, media, music=None):
-    """Fill every cut's treatment (keeping valid AI-provided choices). Mutates and returns plan."""
+def slowmo_speed(fps):
+    """Playback speed for real slow motion at 30 fps output, by source frame rate (no duplicated frames)."""
+    if fps >= 100: return 0.4
+    if fps >= 58: return 0.5
+    if fps >= 46: return 0.625
+    return 1.0
+
+
+def _pick_class(mix, counts, n_done):
+    """Error diffusion: the class furthest below its target share so far (deterministic, not cyclic)."""
+    return max(mix, key=lambda k: (mix[k] * (n_done + 1) - counts.get(k, 0), mix[k]))
+
+
+def treat(plan, mode, media, music=None, stats=None, out_size=None):
+    """Direct every cut (keeping valid AI choices): role, digital move (only on locked-off shots with enough
+    resolution), transition by class distribution and role, real slow motion by fps. Mutates and returns plan."""
+    from direction import assign_roles, ROLES
+    import music as musiclib
     g = GRAMMAR[mode]
     supported = xfade_transitions() | {"cut"}
     by_id = {m["id"]: m for m in media}
     cuts = plan["cortes"]
-    strong = set(round(b, 1) for b in (music or {}).get("strong", []))
-    t, prev_motion = 0.0, None
+    stats = stats or [None] * len(cuts)
+    total = sum(c["duracao"] for c in cuts)
+    energy = strong = None
+    if music:
+        _, strong_l, energy = musiclib.looped(music, total)
+        strong = set(round(b, 1) for b in strong_l)
+    assign_roles(cuts, energy, musiclib.climax_window(energy, total) if energy else None)
+    t, prev_motion, counts, done = 0.0, None, {}, 0
     for i, c in enumerate(cuts):
         last = i == len(cuts) - 1
-        # Motion: AI choice when valid, otherwise grammar; never the same move twice in a row.
-        m = c.get("movimento") if c.get("movimento") in MOTIONS else g["motions"][i % len(g["motions"])]
-        if i == 0: m = c.get("movimento") if c.get("movimento") in MOTIONS else ("punch" if mode == "social" else "push_in")
-        if last and m in ("punch",): m = "pull_out"
-        if m == prev_motion and m != "static":
-            m = g["motions"][(i + 1) % len(g["motions"])]
+        role = c["papel"]
+        src = by_id[c["arquivo"]]
+        st = stats[i] if i < len(stats) else None
+        if st: c["camera"] = st["camera"]
+        # Digital move: AI choice when valid, else the role's options; never on a shot that already moves
+        # (gimbal, drone, travelling) and never when upscaling would soften a low-resolution source.
+        opts = g["moves"].get(role, ["static"])
+        m = c.get("movimento") if c.get("movimento") in MOTIONS else opts[i % len(opts)]
+        if m == prev_motion and m != "static" and len(opts) > 1: m = opts[(i + 1) % len(opts)]
+        if c.get("camera") == "moving": m = "static"
+        if out_size:
+            short_src = min(src.get("width") or 0, src.get("height") or 0) or 10 ** 6
+            if short_src < min(out_size) * 0.95: m = "static"
         # Transition into the next cut.
         if last:
             tr, td = "cut", 0.0
         else:
+            nxt = cuts[i + 1].get("papel") if i + 1 < len(cuts) else None
+            if nxt is None:  # roles are assigned for all cuts above; defensive
+                nxt = "desenvolvimento"
             ai = c.get("transicao")
-            tr, td = (ai, dict(g["transitions"]).get(ai, 0.4)) if ai in TRANSITIONS else g["transitions"][i % len(g["transitions"])]
             boundary = round(t + c["duracao"], 1)
-            if music and boundary in strong and mode != "commercial":
-                tr, td = ("cut", 0.0) if mode == "social" else ("fadewhite", 0.12)  # hit the drop
+            if ai in TRANSITIONS:
+                tr = ai; td = 0.0 if ai == "cut" else dict(sum(g["classes"].values(), [])).get(ai, 0.4)
+            elif nxt in g["into"]:
+                tr, td = g["into"][nxt]
+            elif role == "climax" and nxt == "climax":
+                tr, td = "cut", 0.0                      # the climax is cut on the beat, no softening
+            else:
+                cls = _pick_class(g["mix"], counts, done)
+                if cls == "cut": tr, td = "cut", 0.0
+                else:
+                    pool = g["classes"][cls]
+                    tr, td = pool[(i + counts.get(cls, 0)) % len(pool)]
+                counts[cls] = counts.get(cls, 0) + 1
+            if strong and boundary in strong and mode != "commercial" and tr not in ("dissolve", "fadeblack"):
+                # A strong beat is a motivated hard cut; the single drop into the climax may flash.
+                tr, td = ("fadewhite", 0.12) if (nxt == "climax" and role != "climax" and g["mix"].get("impact")) else ("cut", 0.0)
             if tr not in supported: tr, td = ("fade", td or 0.3) if tr != "cut" else ("cut", 0.0)
             td = min(td, c["duracao"] / 2.5, cuts[i + 1]["duracao"] / 2.5)
-            if td < 0.08: tr, td = "cut", 0.0
-        # Speed: real slow motion only when the clip has enough frames; never on the first or last cut.
-        src = by_id[c["arquivo"]]
+            if td < 0.1: tr, td = "cut", 0.0
+            done += 1
+        # Speed: real slow motion only from high-frame-rate sources, on the roles that breathe or peak.
         speed = 1.0
-        wants = c.get("velocidade") == 0.5 or (g["slowmo_every"] and i % g["slowmo_every"] == g["slowmo_every"] - 1)
-        if wants and not last and i and src.get("fps", 30) >= 48: speed = 0.5
+        wants = c.get("velocidade") not in (None, 1, 1.0) or role in g["slowmo_roles"]
+        if wants and not last and i:
+            speed = slowmo_speed(src.get("fps", 30))
         c.update(movimento=m, transicao=tr, dur_transicao=round(td, 3), velocidade=speed,
                  texto_anim=c.get("texto_anim") if c.get("texto_anim") in TEXT_ANIMS else g["text_anim"])
         prev_motion = m
         t += c["duracao"]
     plan["tratamento"] = {"modo": mode, "finish": g["finish"], "musica": bool(music),
-                          "bpm": (music or {}).get("bpm")}
+                          "bpm": (music or {}).get("bpm"), "zoom": g["zoom"]}
     return plan
 
 
@@ -141,49 +209,81 @@ def describe(plan):
     cuts = plan["cortes"]
     trans = [c["transicao"] for c in cuts[:-1] if c.get("transicao") != "cut"]
     moves = [c["movimento"] for c in cuts if c.get("movimento") != "static"]
-    slow = sum(1 for c in cuts if c.get("velocidade") == 0.5)
+    slow = sum(1 for c in cuts if (c.get("velocidade") or 1) < 1)
     parts = [f"{len(moves)} movimentos de câmera", f"{len(trans)} transições ({', '.join(sorted({PT.get(x, x) for x in trans}))})" if trans else "cortes secos"]
     if slow: parts.append(f"{slow} câmera(s) lenta(s)")
+    kept = sum(1 for c in cuts if c.get("camera") == "moving")
+    if kept: parts.append(f"{kept} plano(s) com movimento original preservado")
     if plan.get("tratamento", {}).get("bpm"): parts.append(f"cortes na batida a {plan['tratamento']['bpm']} BPM")
     return ", ".join(parts)
 
 
 # ------------------------------------------------------------------ filters
-def motion_filter(m, w, h, frames):
-    """Camera move over a w×h frame (input already cover-scaled to w×h at 30 fps)."""
+def motion_filter(m, w, h, frames, zoom=0.08):
+    """Camera move with zoompan. The input is supersampled (see render) so the move stays sharp and smooth;
+    eased curves avoid the mechanical constant-speed look."""
     F = max(1, frames - 1)
     common = f":d=1:s={w}x{h}:fps={FPS}"
     center = "x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)'"
-    if m == "push_in":  return f",zoompan=z='1+0.10*on/{F}':{center}{common}"
-    if m == "pull_out": return f",zoompan=z='1.12-0.12*on/{F}':{center}{common}"
-    if m == "punch":    return f",zoompan=z='1.0+0.16*min(1,on/4)-0.04*on/{F}':{center}{common}"
-    if m == "pan_right": return f",zoompan=z='1.12':x='(iw-iw/zoom)*on/{F}':y='ih/2-(ih/zoom/2)'{common}"
-    if m == "pan_left":  return f",zoompan=z='1.12':x='(iw-iw/zoom)*(1-on/{F})':y='ih/2-(ih/zoom/2)'{common}"
+    ease = f"(0.5-0.5*cos(PI*on/{F}))"           # ease-in-out 0→1
+    z = zoom
+    if m == "push_in":  return f",zoompan=z='1+{z}*{ease}':{center}{common}"
+    if m == "pull_out": return f",zoompan=z='{1 + z}-{z}*{ease}':{center}{common}"
+    if m == "punch":    return f",zoompan=z='1+{z * 1.4}*min(1,on/4)-{z * 0.4}*on/{F}':{center}{common}"
+    if m == "pan_right": return f",zoompan=z='{1 + z}':x='(iw-iw/zoom)*{ease}':y='ih/2-(ih/zoom/2)'{common}"
+    if m == "pan_left":  return f",zoompan=z='{1 + z}':x='(iw-iw/zoom)*(1-{ease})':y='ih/2-(ih/zoom/2)'{common}"
     return ""
 
 
-def kinetic_text(textfile, anim, w, h, dur, color, start=0.0, size=None, ypos=None, font_style="Bold"):
-    """Animated drawtext: rise (from below), slide (from the left), pop (fast fade + small rise)."""
-    size = size or max(18, w // (12 if anim == "pop" else 16))
-    y0 = ypos or ("(h-th)/2" if anim == "pop" else "h*0.70-th/2")
-    T = 0.35 if anim != "pop" else 0.18
+def text_layout(text, w, h, anim, style="SemiBold", base=None, max_lines=3):
+    """Wrap by the real rendered width (font metrics), balanced, shrinking — never truncating — to fit.
+    Returns (lines, size)."""
+    from fontmetrics import fit
+    size = base or max(18, w // (13 if anim == "pop" else 17))
+    margin = 0.14 if anim == "slide" else 0.10
+    lines, size = fit(font(style), text, w * (1 - 2 * margin), size, max_lines=max_lines, min_size=max(14, w // 40))
+    return lines, size
+
+
+def kinetic_text(prefix, lines, anim, w, h, dur, color, start=0.0, size=None, ypos=None, font_style="SemiBold", accent=True):
+    """White type with a soft shadow (no coloured box), one drawtext per line so every line is centred
+    (slide: left-aligned), and a small accent bar in the brand colour.
+    rise: from below; slide: from the left; pop: fast fade with a small rise. `prefix`: path stem for the
+    per-line text files."""
+    from pathlib import Path as _P
+    if not lines: return ""
+    size = size or max(18, w // (13 if anim == "pop" else 17))
+    spacing = max(4, int(size * 0.28))
+    n = len(lines)
+    block = n * size + (n - 1) * spacing
+    cy = ypos if isinstance(ypos, (int, float)) else (0.5 if anim == "pop" else 0.72)
+    top = int(h * cy - block / 2)
+    T = 0.4 if anim != "pop" else 0.18
     out = max(0.12, min(0.3, dur / 4))
-    a = f"if(lt(t,{start}),0,min(1,min((t-{start})/{T},max(0,({start + dur}-t)/{out}))))"
-    ease = f"(1-pow(1-min(1,max(0,(t-{start})/{T})),3))"
-    if anim == "slide":
-        x, y = f"w*0.07-(1-{ease})*w*0.35", y0
-    elif anim == "rise":
-        x, y = "(w-tw)/2", f"{y0}+(1-{ease})*h*0.04"
-    else:
-        x, y = "(w-tw)/2", f"{y0}+(1-{ease})*h*0.015"
-    pad = max(6, w // 60)
-    return (f",drawtext=fontfile='{font(font_style)}':textfile='{textfile}':expansion=none:fontcolor=white:fontsize={size}"
-            f":x='{x}':y='{y}':alpha='{a}':box=1:boxcolor=0x{color.lstrip('#')}@0.88:boxborderw={pad}:line_spacing={pad // 2}")
+    a = f"if(lt(t,{start:.3f}),0,min(1,min((t-{start:.3f})/{T},max(0,({start + dur:.3f}-t)/{out}))))"
+    ease = f"(1-pow(1-min(1,max(0,(t-{start:.3f})/{T})),3))"
+    sh = max(1, size // 22)
+    f = ""
+    for k, line in enumerate(lines):
+        tf = _P(f"{prefix}-{k}.txt"); tf.write_text(line, encoding="utf-8")
+        ly = top + k * (size + spacing)
+        if anim == "slide": x, y = f"w*0.14-(1-{ease})*w*0.06", f"{ly}"
+        elif anim == "rise": x, y = "(w-tw)/2", f"{ly}+(1-{ease})*h*0.025"
+        else: x, y = "(w-tw)/2", f"{ly}+(1-{ease})*h*0.012"
+        f += (f",drawtext=fontfile='{font(font_style)}':textfile='{tf}':expansion=none:fontcolor=white:fontsize={size}"
+              f":x='{x}':y='{y}':alpha='{a}':shadowcolor=black@0.55:shadowx={sh}:shadowy={sh}"
+              f":borderw={max(1, size // 40)}:bordercolor=black@0.25")
+    if accent:
+        bw = int(w * 0.07); bar_h = max(2, h // 320); bar_y = top - max(8, int(size * 0.6))
+        bx = int(w * 0.14) if anim == "slide" else (w - bw) // 2
+        f += (f",drawbox=x={bx}:y={bar_y}:w={bw}:h={bar_h}:color=0x{color.lstrip('#')}@0.95:t=fill"
+              f":enable='between(t,{start + T * 0.6:.3f},{start + dur - out:.3f})'")
+    return f
 
 
 def wrap(text, w, h, anim):
-    width = 18 if anim == "pop" else (24 if w < h else 36)
-    return "\n".join(textwrap.wrap(" ".join(str(text).split()), width=width)[:3])
+    """Backward-compatible helper: wrapped text only (real width, no truncation)."""
+    return "\n".join(text_layout(text, w, h, anim)[0])
 
 
 def finishing(finish, w, h, preview):
@@ -196,9 +296,81 @@ def finishing(finish, w, h, preview):
     return f
 
 
+# ------------------------------------------------------------------ timeline
+def resolve(cuts, media):
+    """Render manifest: the whole timeline resolved in integer frames before FFmpeg starts. Boundaries are
+    quantized cumulatively (no drift); transitions are clamped to the source actually available — the source
+    start moves earlier when a tail or slow motion needs more material, the transition is dropped only as a
+    last resort — so what the UI, the music sync, the SFX and the render see is the same timeline."""
+    by_id = {m["id"]: m for m in media}
+    out, acc, prev = [], 0.0, 0
+    for i, c in enumerate(cuts):
+        m = by_id[c["arquivo"]]
+        acc += c["duracao"]
+        end = int(round(acc * FPS))
+        dur_f = max(1, end - prev)
+        last = i == len(cuts) - 1
+        tr = "cut" if last else (c.get("transicao") or "cut")
+        td_f = 0 if tr == "cut" else int(round((c.get("dur_transicao") or 0) * FPS))
+        speed = c.get("velocidade") or 1.0
+        start = c["inicio"]
+        avail = m["duration"]
+        def need(): return (dur_f + td_f) / FPS * speed
+        if start + need() > avail:
+            start = max(0.0, avail - need())          # take the extra material from before the cut
+        while start + need() > avail + 1e-6 and td_f > 0:
+            td_f -= 1                                 # still short: shorten the overlap
+        if td_f < 3: tr, td_f = "cut", 0              # < 0.1 s is not a transition
+        if start + need() > avail + 1e-6:             # source shorter than the cut itself (should not happen)
+            dur_f = max(1, int((avail - start) / speed * FPS))
+        out.append({"index": i, "arquivo": c["arquivo"], "inicio": round(start, 3), "start_frame": prev, "frames": dur_f,
+                    "transicao": tr, "transicao_frames": td_f, "velocidade": speed, "movimento": c.get("movimento", "static"),
+                    "papel": c.get("papel"), "camera": c.get("camera"), "gamma": (c.get("correcao") or {}).get("gamma"),
+                    "texto": c.get("texto", ""), "texto_anim": c.get("texto_anim", "rise")})
+        prev += dur_f
+    return {"fps": FPS, "frames": prev, "duracao": round(prev / FPS, 3), "cortes": out}
+
+
 # ------------------------------------------------------------------ render
+BLOCK = 6  # segments per assembly pass (memory: decoders and filter buffers that coexist in one FFmpeg)
+
+
+def _chain(run, items, out, threads, post_fc=None, extra_inputs=(), final_label=None, enc=None, total_f=None):
+    """One FFmpeg pass joining items [(path, frames, (transition, transition_frames) into the next)].
+    Hard cuts use concat, transitions xfade/acrossfade; every input decoder is limited to one thread."""
+    inputs, fc = [], []
+    for k, (path, _, _) in enumerate(items):
+        inputs += ["-threads", "1", "-i", str(path)]
+        fc.append(f"[{k}:v]settb=AVTB,setpts=PTS-STARTPTS[s{k}]")
+        fc.append(f"[{k}:a]asetpts=PTS-STARTPTS[t{k}]")
+    vcur, acur, acc = "[s0]", "[t0]", items[0][1]
+    for i in range(1, len(items)):
+        tr, tdf = items[i - 1][2]
+        if tr == "cut" or tdf <= 0:
+            fc.append(f"{vcur}{acur}[s{i}][t{i}]concat=n=2:v=1:a=1[v{i}][a{i}]")
+            acc += items[i][1]
+        else:
+            td, off = tdf / FPS, (acc - tdf) / FPS
+            fc.append(f"{vcur}[s{i}]xfade=transition={tr}:duration={td:.4f}:offset={off:.4f}[v{i}]")
+            fc.append(f"{acur}[t{i}]acrossfade=d={td:.4f}:c1=tri:c2=tri[a{i}]")
+            acc = acc - tdf + items[i][1]
+        vcur, acur = f"[v{i}]", f"[a{i}]"
+    vmap = vcur
+    if post_fc:
+        fc += post_fc(vcur, len(items))
+        vmap = final_label
+    graph = Path(out).with_suffix(".graph.txt"); graph.write_text(";".join(fc), encoding="utf-8")
+    frames = total_f if total_f is not None else acc
+    run(["ffmpeg", "-nostdin", "-hide_banner", "-loglevel", "error", "-y", "-filter_complex_threads", threads,
+         *inputs, *extra_inputs, "-filter_complex_script", str(graph), "-map", vmap, "-map", acur,
+         "-frames:v", str(frames), "-t", f"{frames / FPS:.4f}", *enc, str(out)], 3600)
+    return acc
+
+
 def render(ctx, p, project, plan, media, work, w, h, mode, threads, title_file=None):
-    """Render the directed plan into work/joined.mp4 (video + original audio). Returns the path."""
+    """Render the directed plan into work/joined.mp4 (video + original audio). Returns (path, seconds).
+    Writes work/render_manifest.json and plan['manifest'] (the resolved timeline actually rendered)."""
+    import json
     run, change, looks = ctx["run"], ctx["change"], ctx["looks"]
     cuts = plan["cortes"]
     by_id = {m["id"]: m for m in media}
@@ -206,99 +378,98 @@ def render(ctx, p, project, plan, media, work, w, h, mode, threads, title_file=N
     color = settings.get("color", "#e53945")
     text_on = settings.get("text_enabled")
     preview = mode == "preview"
-    seg_enc = ["-c:v", "libx264", "-preset", "ultrafast", "-crf", "26" if preview else "17", "-pix_fmt", "yuv420p",
-               "-threads", threads, "-c:a", "aac", "-ar", "48000", "-ac", "2"]
-    lengths, segs = [], []
-    for i, c in enumerate(cuts):
-        m = by_id[c["arquivo"]]
-        td = c.get("dur_transicao", 0.0) if i < len(cuts) - 1 else 0.0
-        speed = c.get("velocidade", 1.0) or 1.0
-        L = c["duracao"] + td
-        need = L * speed
-        if c["inicio"] + need > m["duration"]:  # not enough source for the overlap or slow motion
-            speed = 1.0; need = L
-            if c["inicio"] + need > m["duration"]:
-                td = max(0.0, m["duration"] - c["inicio"] - c["duracao"]); L = c["duracao"] + td; need = L
-            c["dur_transicao"] = round(td, 3); c["velocidade"] = speed
-            if td < 0.08 and i < len(cuts) - 1: c["transicao"], c["dur_transicao"] = "cut", 0.0
-        frames = int(round(L * FPS))
-        vf = f"scale={w}:{h}:force_original_aspect_ratio=increase,crop={w}:{h},setsar=1"
-        if speed != 1.0: vf += f",setpts={1 / speed}*PTS"
-        vf += f",fps={FPS}" + motion_filter(c.get("movimento", "static"), w, h, frames) + "," + looks[project["look"]]
-        if i == 0 and title_file:
-            vf += kinetic_text(title_file, "rise", w, h, min(2.8, L), color, start=0.15, size=max(18, w // 16),
-                               ypos="h*0.78-th/2", font_style="Black")
-        if text_on and c.get("texto") and not (i == 0 and title_file):
-            tf = work / f"scene-{i:03d}.txt"; tf.write_text(wrap(c["texto"], w, h, c.get("texto_anim", "rise")), encoding="utf-8")
-            vf += kinetic_text(tf, c.get("texto_anim", "rise"), w, h, c["duracao"], color, start=0.05)
-        dest = work / f"seg-{i:03d}.mp4"
+    zoom = (plan.get("tratamento") or {}).get("zoom", 0.08)
+    man = resolve(cuts, media)
+    (work / "render_manifest.json").write_text(json.dumps(man, ensure_ascii=False, indent=1), encoding="utf-8")
+    plan["manifest"] = man
+    title_dur = min(2.8, max(1.4, man["frames"] / FPS * 0.3))
+    title_end = 0.15 + title_dur if title_file else 0.0
+    seg_enc = ["-c:v", "libx264", "-preset", "ultrafast", "-crf", "24" if preview else "16", "-pix_fmt", "yuv420p",
+               "-threads", threads, "-c:a", "pcm_s16le", "-ar", "48000", "-ac", "2"]
+    items = []
+    for c in man["cortes"]:
+        i = c["index"]; m = by_id[c["arquivo"]]
+        L = c["frames"] + c["transicao_frames"]
+        secs = L / FPS
+        speed = c["velocidade"]
+        src_secs = secs * speed
+        moving = c["movimento"] != "static"
+        # Supersample moving shots (zoompan works on whole pixels): sharper and without stair-stepping.
+        ss = 1.5 if moving and not preview else (1.25 if moving else 1.0)
+        sw, sh = int(w * ss) // 2 * 2, int(h * ss) // 2 * 2
+        vf = f"scale={sw}:{sh}:force_original_aspect_ratio=increase:flags=lanczos,crop={sw}:{sh},setsar=1"
+        if c.get("gamma"): vf += f",eq=gamma={c['gamma']}"           # shot matching before the look
+        if speed != 1.0: vf += f",setpts={1 / speed:.4f}*PTS"
+        vf += f",fps={FPS},tpad=stop_mode=clone:stop_duration=1" + (motion_filter(c["movimento"], w, h, L, zoom) if moving else "") + "," + looks[project["look"]]
+        if text_on and c.get("texto") and not (title_file and c["start_frame"] / FPS < title_end):
+            lines, size = text_layout(c["texto"], w, h, c["texto_anim"], "SemiBold")
+            vf += kinetic_text(work / f"scene-{i:03d}", lines, c["texto_anim"], w, h, c["frames"] / FPS, color, start=0.05, size=size)
+        dest = work / f"seg-{i:03d}.mkv"
+        path = str(p / "originals" / m["id"])
         args = ["ffmpeg", "-nostdin", "-hide_banner", "-loglevel", "error", "-y", "-filter_threads", threads,
-                "-ss", str(c["inicio"]), "-t", f"{need:.3f}", "-i", str(p / "originals" / m["id"])]
-        if not m["audio"]: args += ["-f", "lavfi", "-t", f"{need:.3f}", "-i", "anullsrc=channel_layout=stereo:sample_rate=48000"]
-        af = "aresample=48000,aformat=channel_layouts=stereo" + (",atempo=0.5" if speed == 0.5 else "") + f",apad,atrim=0:{L:.3f}"
-        args += ["-map", "0:v:0", "-map", "0:a:0" if m["audio"] else "1:a:0", "-vf", vf, "-af", af,
-                 "-t", f"{L:.3f}", *seg_enc, str(dest)]
+                "-threads", "1", "-ss", f"{c['inicio']:.3f}", "-t", f"{src_secs + 0.2:.3f}", "-i", path]
+        # Ambient sound is never slowed down: it plays at normal speed under the slow-motion picture.
+        if m["audio"]: args += ["-threads", "1", "-ss", f"{c['inicio']:.3f}", "-t", f"{secs:.3f}", "-i", path]
+        else: args += ["-f", "lavfi", "-t", f"{secs:.3f}", "-i", "anullsrc=channel_layout=stereo:sample_rate=48000"]
+        af = f"aresample=48000,aformat=channel_layouts=stereo,apad,atrim=0:{secs:.4f}"
+        args += ["-map", "0:v:0", "-map", "1:a:0", "-vf", vf, "-af", af,
+                 "-frames:v", str(L), *seg_enc, str(dest)]
         run(args)
-        segs.append(dest); lengths.append(L)
-        change(p, progress=20 + int(55 * (i + 1) / len(cuts)))
-    # Assembly: xfade/acrossfade chain, finishing and end card, one final encode.
-    joined = work / "joined.mp4"
-    inputs, fc = [], []
-    for k, s in enumerate(segs):
-        inputs += ["-i", str(s)]
-        # Same time base everywhere: xfade refuses mixed bases (concat outputs AVTB).
-        fc.append(f"[{k}:v]settb=AVTB,setpts=PTS-STARTPTS[s{k}]")
-        fc.append(f"[{k}:a]asetpts=PTS-STARTPTS[t{k}]")
-    vcur, acur, acc = "[s0]", "[t0]", lengths[0]
-    for i in range(1, len(segs)):
-        c = cuts[i - 1]
-        tr, td = c.get("transicao", "cut"), c.get("dur_transicao", 0.0)
-        if tr == "cut" or td < 0.08:
-            # Hard cut: exact concatenation (a 1-frame xfade truncates the chain in FFmpeg 5.x).
-            fc.append(f"{vcur}{acur}[s{i}][t{i}]concat=n=2:v=1:a=1[v{i}][a{i}]")
-            acc += lengths[i]
-        else:
-            off = acc - td
-            fc.append(f"{vcur}[s{i}]xfade=transition={tr}:duration={td:.3f}:offset={off:.3f}[v{i}]")
-            fc.append(f"{acur}[t{i}]acrossfade=d={td:.3f}:c1=tri:c2=tri[a{i}]")
-            acc = acc - td + lengths[i]
-        vcur, acur = f"[v{i}]", f"[a{i}]"
-    total = acc
+        items.append((dest, L, (c["transicao"], c["transicao_frames"])))
+        change(p, progress=20 + int(50 * (i + 1) / len(man["cortes"])))
+    # Assembly in blocks: at most BLOCK inputs per FFmpeg; block boundaries keep their transitions.
+    mid_enc = ["-c:v", "libx264", "-preset", "ultrafast", "-crf", "24" if preview else "15", "-pix_fmt", "yuv420p",
+               "-threads", threads, "-c:a", "pcm_s16le", "-ar", "48000", "-ac", "2"]
+    level = 0
+    while len(items) > BLOCK:
+        nxt = []
+        for b in range(0, len(items), BLOCK):
+            group = items[b:b + BLOCK]
+            out = work / f"block-{level}-{b // BLOCK:03d}.mkv"
+            frames = _chain(run, [(g[0], g[1], g[2]) for g in group[:-1]] + [(group[-1][0], group[-1][1], ("cut", 0))],
+                            out, threads, enc=mid_enc)
+            nxt.append((out, frames, group[-1][2]))
+            for g in group:
+                if g[0].name.startswith(("seg-", "block-")): g[0].unlink(missing_ok=True)
+        items = nxt; level += 1
+        change(p, progress=72 + min(8, 4 * level))
+    total_f = man["frames"]
+    total = total_f / FPS
     finish = plan.get("tratamento", {}).get("finish", {})
-    post = "format=yuv420p" + finishing(finish, w, h, preview)
     end = project.get("end_card")
     extra_inputs = []
+    E = min(2.4, max(1.2, total * 0.12)); st = total - E
+    title_f = ""
+    if title_file:
+        # The opening title lives on the assembled film (not on the first shot): it survives short hook cuts.
+        tl, tsize = text_layout(" ".join(Path(title_file).read_text(encoding="utf-8").split()), w, h, "rise", "Bold", base=max(20, w // 14))
+        title_f = kinetic_text(work / "title", tl, "rise", w, h, title_dur, color, start=0.15, size=tsize, ypos=0.78, font_style="Bold")
+    end_f = ""
     if end:
-        E = min(2.4, max(1.2, total * 0.12))
-        st = total - E
-        post += (f",drawbox=x=0:y=0:w=iw:h=ih:color=black@0.62:t=fill:enable='gte(t,{st:.3f})'")
-        if end.get("logo"):
-            li = len(segs)
-            extra_inputs += ["-loop", "1", "-t", f"{E:.3f}", "-i", end["logo"]]
-            lw = int(w * (0.42 if w < h else 0.24))
-            fc.append(f"[{li}:v]scale={lw}:-1,format=rgba,fade=t=in:st=0:d=0.45:alpha=1,setpts=PTS+{st:.3f}/TB[logo]")
-        if end.get("cta"):
-            ctaf = (end["work"] / "endcard.txt"); ctaf.write_text(wrap(end["cta"], w, h, "pop"), encoding="utf-8")
-        namef = (end["work"] / "endname.txt"); namef.write_text(end.get("name", "CENA"), encoding="utf-8")
-    vlabel = vcur
-    fc.append(f"{vlabel}{post}[vpost]")
-    vfinal = "[vpost]"
-    if end:
-        if end.get("logo"):
-            fc.append(f"[vpost][logo]overlay=x=(W-w)/2:y=H*0.36-h/2:eof_action=pass[vlogo]"); vfinal = "[vlogo]"
+        if end.get("logo"): extra_inputs += ["-loop", "1", "-t", f"{E:.3f}", "-i", end["logo"]]
         else:
-            fc.append(f"{vfinal}" + kinetic_text(namef, "pop", w, h, E, end.get("color", color), start=st, size=max(22, w // 9),
-                                                 ypos="h*0.36-th/2", font_style="Black").lstrip(",") + "[vname]")
-            vfinal = "[vname]"
+            end_f += kinetic_text(end["work"] / "endname", [end.get("name", "CENA")], "pop", w, h, E, end.get("color", color), start=st,
+                                  size=max(22, w // 9), ypos=0.40, font_style="Black", accent=False)
         if end.get("cta"):
-            fc.append(f"{vfinal}" + kinetic_text(ctaf, "rise", w, h, E, end.get("color", color), start=st + 0.25,
-                                                 size=max(16, w // 18), ypos="h*0.60-th/2").lstrip(",") + "[vcta]")
-            vfinal = "[vcta]"
+            cl, csize = text_layout(end["cta"], w, h, "rise", "Medium", base=max(16, w // 20), max_lines=2)
+            end_f += kinetic_text(end["work"] / "endcard", cl, "rise", w, h, E, end.get("color", color), start=st + 0.25, size=csize,
+                                  ypos=0.62, font_style="Medium")
+
+    def post(vcur, n_inputs):
+        fc = [f"{vcur}format=yuv420p{finishing(finish, w, h, preview)}{title_f}[vpost]"]
+        if not end: return fc + ["[vpost]null[vout]"]
+        fc.append(f"[vpost]drawbox=x=0:y=0:w=iw:h=ih:color=black@0.66:t=fill:enable='gte(t,{st:.3f})'[vdark]"); cur = "[vdark]"
+        if end.get("logo"):
+            lw = int(w * (0.42 if w < h else 0.24))
+            fc.append(f"[{n_inputs}:v]scale={lw}:-1,format=rgba,fade=t=in:st=0:d=0.45:alpha=1,setpts=PTS+{st:.3f}/TB[logo]")
+            fc.append(f"{cur}[logo]overlay=x=(W-w)/2:y=H*0.40-h/2:eof_action=pass[vlogo]"); cur = "[vlogo]"
+        if end_f: fc.append(f"{cur}{end_f.lstrip(',')}[vend]"); cur = "[vend]"
+        return fc + [f"{cur}null[vout]"]
+
+    joined = work / "joined.mp4"
     enc = ["-c:v", "libx264", "-preset", "ultrafast" if preview else "veryfast", "-crf", "26" if preview else "20",
            "-pix_fmt", "yuv420p", "-threads", threads, "-c:a", "aac", "-ar", "48000", "-ac", "2"]
-    graph = work / "assembly.txt"; graph.write_text(";".join(fc), encoding="utf-8")
-    run(["ffmpeg", "-nostdin", "-hide_banner", "-loglevel", "error", "-y", "-filter_complex_threads", threads,
-         *inputs, *extra_inputs, "-filter_complex_script", str(graph), "-map", vfinal, "-map", acur,
-         "-t", f"{total:.3f}", *enc, str(joined)], 3600)
+    _chain(run, items, joined, threads, post_fc=post, extra_inputs=extra_inputs, final_label="[vout]", enc=enc, total_f=total_f)
+    for it in items: Path(it[0]).unlink(missing_ok=True)
     change(p, progress=85)
     return joined, total

@@ -604,6 +604,25 @@ obj = wait(pc); _auto2.qc = real_qc
 check("cancelar durante o Reviewer não publica", r.status_code == 200 and obj["auto_run"]["status"] == "cancelled"
       and (DATA / pc / "export.mp4").stat().st_mtime_ns == stamp, (obj["auto_run"]["status"], obj["status"]))
 
+# P0-03 (v0.6.1): manual export — a cancel that lands after FFmpeg finished but before publication never publishes.
+real_mix = studio.mix_effects
+def _cancel_then_mix(*a, **k):
+    out = real_mix(*a, **k)
+    with studio.executor._LOCK: studio.executor._STATE["cancel"] = True   # the cancel arrives right here
+    return out
+studio.mix_effects = _cancel_then_mix
+stamp = (DATA / pc / "export.mp4").stat().st_mtime_ns
+client.post(f"/api/projects/{pc}/export", headers=HDR); obj = wait(pc)
+studio.mix_effects = real_mix
+check("exportação manual: cancelamento antes da publicação não publica", (DATA / pc / "export.mp4").stat().st_mtime_ns == stamp, obj.get("status"))
+client.post(f"/api/projects/{pc}/export", headers=HDR); obj = wait(pc)
+man = obj.get("manifest_export") or {}
+dur = float(probe(DATA / pc / "export.mp4").get("format", {}).get("duration", 0)) if (DATA / pc / "export.mp4").is_file() else 0
+check("manifesto de renderização gravado e igual à duração real", man.get("frames") and abs(man["frames"] / 30 - dur) < 0.1, (man.get("frames"), dur))
+check("versão do vídeo para o player", bool(obj.get("version_export")))
+ct = client.get(f"/api/projects/{pc}/cut/0.jpg?v=export", headers=AUTH)
+check("miniatura pela timeline renderizada", ct.status_code == 200 and ct.data[:2] == b"\xff\xd8")
+
 # A02: a cancel arriving between check() and the subprocess registration must still stop the process.
 import executor as _ex
 def _late_cancel():

@@ -84,6 +84,7 @@ def change(p, **kw):
 from executor import run, Cancelled
 import executor
 import creative_engine as engine
+from direction import ROLES
 
 def probe(path):
     data=json.loads(run(["ffprobe","-v","error","-show_streams","-show_format","-of","json",str(path)],60))
@@ -139,7 +140,17 @@ def validate_plan(plan, media, goal):
         if c.get("movimento") in engine.MOTIONS: cut["movimento"]=c["movimento"]
         if c.get("transicao") in engine.TRANSITIONS: cut["transicao"]=c["transicao"]
         if c.get("texto_anim") in engine.TEXT_ANIMS: cut["texto_anim"]=c["texto_anim"]
-        if c.get("velocidade") in (0.5,1,1.0): cut["velocidade"]=float(c["velocidade"])
+        try:
+            v=float(c.get("velocidade",1))
+            if math.isfinite(v) and 0.25<=v<=1: cut["velocidade"]=round(v,3)
+        except (TypeError,ValueError): pass
+        if c.get("papel") in ROLES: cut["papel"]=c["papel"]
+        if c.get("camera") in ("static","moving"): cut["camera"]=c["camera"]
+        if isinstance(c.get("motivacao"),str) and c["motivacao"].strip(): cut["motivacao"]=c["motivacao"][:180]
+        try:
+            g=float((c.get("correcao") or {}).get("gamma"))
+            if math.isfinite(g) and 0.8<=g<=1.4: cut["correcao"]={"gamma":round(g,3)}
+        except (TypeError,ValueError,AttributeError): pass
         try:
             td=float(c.get("dur_transicao",0))
             if math.isfinite(td) and 0<=td<=1.5: cut["dur_transicao"]=round(td,3)
@@ -204,7 +215,8 @@ def process(p, mode, finalize=True, candidate=False):
         title=work/"title.txt"; title.write_text(engine.wrap(plan["titulo"],w,h,"rise"),encoding="utf-8")
     if not plan.get("tratamento"):
         # Plans made before the creative engine (or by the manual flow) get the visual grammar of their mode.
-        engine.treat(plan,engine.mode_of(project),media,project.get("music_info"))
+        info=project.get("music_info")
+        engine.treat(plan,engine.mode_of(project),media,info if (info or {}).get("confidence",0)>=0.35 else None,out_size=(w,h))
     end_card=None
     spec=project.get("end_card")
     if spec:
@@ -221,9 +233,11 @@ def process(p, mode, finalize=True, candidate=False):
     else:
         run(["ffmpeg","-nostdin","-loglevel","error","-y","-i",str(joined),"-c","copy","-movflags","+faststart",str(temp)])
     temp=mix_effects(ROOT,project,plan,temp,work,run,THREADS)
-    temp.replace(output)
+    out_key=mode+("-candidate" if candidate else "")
+    rendered={mode+"_overlay":bool(project.get("overlay")),"manifest_"+out_key:plan.get("manifest"),"version_"+out_key:uuid.uuid4().hex[:12]}
+    with executor.promoting():  # never publish after a cancel; ordered against request_cancel
+        temp.replace(output)
     shutil.rmtree(work,ignore_errors=True)
-    rendered={mode+"_overlay":bool(project.get("overlay"))}
     if not candidate:
         # A new FFmpeg version of this output replaces whatever was delivered before for it.
         dl=dict(project.get("deliverable") or {}); dl.pop(mode,None); rendered["deliverable"]=dl
@@ -237,7 +251,7 @@ def process(p, mode, finalize=True, candidate=False):
     elif not candidate:
         change(p,progress=95,**{mode+"_available":True},**rendered)
     else:
-        change(p,progress=95)
+        change(p,progress=95,**{k:v for k,v in rendered.items() if k.startswith(("manifest_","version_"))})
 
 def worker():
     while True:
@@ -358,14 +372,28 @@ def cancel(pid):
     if not (running or removed): abort(409,"Nada em processamento neste projeto")
     return {"cancelled_queued":removed,"stopping_running":running}
 
+THUMBS=threading.BoundedSemaphore(1)  # one thumbnail FFmpeg at a time (it competes with renders on this CPU)
+
 def _thumb(p, src, at, dest, width):
-    """One small JPEG frame, cached on disk (single thread, a few hundred ms)."""
-    if dest.is_file() and dest.stat().st_mtime >= src.stat().st_mtime: return dest
+    """One small JPEG frame, cached on disk under a key that identifies the source version."""
+    if dest.is_file(): return dest
     dest.parent.mkdir(exist_ok=True)
-    tmp=dest.with_suffix(".tmp.jpg")
-    run(["ffmpeg","-nostdin","-v","error","-y","-threads","1","-ss",f"{max(0,at):.3f}","-i",str(src),"-frames:v","1",
-         "-vf",f"scale={width}:-2","-q:v","5","-threads","1",str(tmp)],30)
-    tmp.replace(dest); return dest
+    if not THUMBS.acquire(timeout=20): raise RuntimeError("miniaturas ocupadas")
+    try:
+        if dest.is_file(): return dest
+        tmp=dest.with_name(dest.stem+"."+uuid.uuid4().hex[:8]+".tmp.jpg")
+        try:
+            run(["nice","-n","15","ffmpeg","-nostdin","-v","error","-y","-threads","1","-ss",f"{max(0,at):.3f}","-i",str(src),"-frames:v","1",
+                 "-vf",f"scale={width}:-2","-q:v","5","-threads","1",str(tmp)],30)
+            tmp.replace(dest)
+        finally:
+            tmp.unlink(missing_ok=True)
+    finally:
+        THUMBS.release()
+    return dest
+
+def _version_key(path):
+    st=path.stat(); return f"{path.name[:24]}-{st.st_size}-{int(st.st_mtime_ns)}"
 
 @app.get("/api/projects/<pid>/thumb.jpg")
 def project_thumb(pid):
@@ -380,21 +408,27 @@ def project_thumb(pid):
         first=next((m for m in obj["media"] if m["kind"]=="video"),None)
         if not first: abort(404)
         src=p/"originals"/first["id"]
-    try: dest=_thumb(p,src,1.5,p/"thumbs"/"poster.jpg",480)
+    try: dest=_thumb(p,src,1.5,p/"thumbs"/("poster-"+_version_key(src)+".jpg"),480)
     except Exception: abort(404)
     return send_from_directory(dest.parent,dest.name,mimetype="image/jpeg",max_age=0)
 
 @app.get("/api/projects/<pid>/cut/<int:index>.jpg")
 def cut_thumb(pid,index):
-    """Frame from the middle of cut `index` of the current plan (for the timeline strip)."""
-    p=pid_path(pid); obj=load(p); plan=obj.get("plan") or {}
-    cuts=plan.get("cortes") or []
-    if not 0<=index<len(cuts): abort(404)
-    c=cuts[index]
+    """Source frame from the middle of cut `index`: of the rendered timeline (?v=preview|export, manifest)
+    when given, else of the current plan. Slow motion is mapped back to source time."""
+    p=pid_path(pid); obj=load(p)
+    man=obj.get("manifest_"+request.args.get("v","")) if request.args.get("v") in ("preview","export") else None
+    if man and 0<=index<len(man.get("cortes") or []):
+        c=man["cortes"][index]; fps=man.get("fps",30)
+        start=c["inicio"]; span=c["frames"]/fps*(c.get("velocidade") or 1)
+    else:
+        cuts=(obj.get("plan") or {}).get("cortes") or []
+        if not 0<=index<len(cuts): abort(404)
+        c=cuts[index]; start=c["inicio"]; span=c["duracao"]*(c.get("velocidade") or 1)
     src=p/"originals"/c["arquivo"]
     if not src.is_file(): abort(404)
-    key=f'{c["arquivo"][:12]}-{int(c["inicio"]*1000)}-{int(c["duracao"]*1000)}.jpg'
-    try: dest=_thumb(p,src,c["inicio"]+c["duracao"]/2,p/"thumbs"/key,220)
+    key=f'{c["arquivo"][:12]}-{int(start*1000)}-{int(span*1000)}.jpg'
+    try: dest=_thumb(p,src,start+span/2,p/"thumbs"/key,220)
     except Exception: abort(404)
     return send_from_directory(dest.parent,dest.name,mimetype="image/jpeg",max_age=3600)
 
