@@ -32,13 +32,15 @@ Atualizado: 2026-11-29 · Responsável nesta sessão: Claude (agente de desenvol
 - Criação automática real em "Teste 02" (2 clipes reais, Cinematic, Vision com consentimento, prévia): concluída em ~2 min; Vision descreveu 6 quadros (estruturas metálicas, treliças, painel LED, instrumentos); 12 cortes por IA, 30 s; 2 SFX do kit licenciado; Reviewer aprovado (média −17,3 dB, pico −1,7 dB). Container no teto de 200% CPU, ≤124 MB RAM; load do host até 3,7/8.
 - Bug encontrado só no servidor e corrigido: script quebrado em /intelligence (c071904); teste agora valida scripts de todas as páginas.
 - Plano anterior agora é preservado no histórico antes de cada criação automática (39c30f3).
+- Auditoria de código do ChatGPT (4 P0, 10 achados de segurança/regressão) aplicada em 76b05c3 e implantada; smoke test na imagem de produção OK; teste Vision aleatório 6/6 corretos no combo `cena-studio-ai`.
+- Divergência registrada: o projeto não é bloqueado em `awaiting_motion` (worker offline travaria o projeto); nova execução marca a anterior como `superseded`.
 
 ## Revisão do ChatGPT (arquiteto) — 2026-11-29
 Aprovou conceitualmente 0.4.1 e 0.5.0 condicionado a testes reais. Aplicado: trava FFmpeg/HyperFrames, cache Vision, saturação no Colorist, teste multimodal real, estado awaiting_motion. Planejado para 0.5.1: fila persistente em SQLite (WAL) com checkpoints e retomada, cancelamento de subprocessos, credencial própria do worker, Reviewer sobre o arquivo final com motion, QC de congelamento e sincronismo A/V. Recomendação: combo dedicado `cena-studio-vision` só com modelos multimodais. Prioridades 0.5.2 sincronização com batidas, 0.5.3 legendas (whisper.cpp sem AVX ou Faster-Whisper existente, benchmark antes).
 
 ## Pendências (bloqueios)
 1. Ativar o worker HyperFrames: `cd ~/cena-studio-ai && bash deploy/install-worker.sh` (usuário digita a senha).
-2. Checklist do arquiteto ainda aberto: render Commercial e Social reais, exportação final, abertura HyperFrames automática com marca, teste de recuperação após interrupção.
+2. Checklist do arquiteto ainda aberto: render Commercial e Social reais, exportação final, abertura HyperFrames automática com marca, teste de recuperação após interrupção, validar NoNewPrivileges com o Chrome do HyperFrames, validar Low Light Recovery com filmagens reais escuras.
 3. Volume no disco raiz (32 GB livres). Migrar `studio_data` para /mnt/cena-arquivos requer autorização (mudança de infraestrutura).
 4. Rede do OmniRoute: ligação atual sobrevive a rebuilds/reinícios, não a recriação do container OmniRoute (criado por `docker run`). Definitivo exige alterar o comando de criação do OmniRoute — pedir autorização.
 5. Localizar EDIT-IA-PRO.zip / Archive(1).zip / Archive 2.zip e checar licenças antes de importar SFX/fontes (pasta ~/EDIT-IA-PRO existe no Mac).
@@ -48,6 +50,10 @@ Aprovou conceitualmente 0.4.1 e 0.5.0 condicionado a testes reais. Aplicado: tra
 2. Renders reais Commercial e Social + exportação 1080p; medir tempo e recursos.
 3. Merge de dev/v0.5.0 em main após o checklist.
 4. 0.5.1: fila SQLite WAL com checkpoints/retomada, cancelamento, credencial própria do worker.
+
+## Como testar
+`python3 tests/smoke_test.py` (local) ou, no servidor, dentro da imagem de produção:
+`docker run --rm --cpus 2 --memory 3g -v $HOME/cena-studio-ai:/src:ro -w /tmp cena-studio-ai-studio python /src/tests/smoke_test.py`
 
 ## Commits desta sessão
 - d349aad feat: v0.4.1 diagnostics, permanent OmniRoute network, systemd worker and smoke tests (dev/v0.4.1)
