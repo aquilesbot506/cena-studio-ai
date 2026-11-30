@@ -34,13 +34,16 @@ Atualizado: 2026-11-29 · Responsável nesta sessão: Claude (agente de desenvol
 - Plano anterior agora é preservado no histórico antes de cada criação automática (39c30f3).
 - Auditoria de código do ChatGPT (4 P0, 10 achados de segurança/regressão) aplicada em 76b05c3 e implantada; smoke test na imagem de produção OK; teste Vision aleatório 6/6 corretos no combo `cena-studio-ai`.
 - Segunda revisão aplicada em f0d6efc (CSRF/retry do worker, heartbeat do job inteiro, cancelamento de abertura substituída, senha base64, lease único); smoke test 69/69 na imagem de produção no servidor.
+- Worker HyperFrames ativado via systemd pelo usuário (install-worker.sh): conectado, senha em arquivo 600 (base64). Chrome headless funciona com NoNewPrivileges.
+- Abertura HyperFrames real sobre a prévia de "Teste 02" (30 s, 540x960): 7 min 52 s, pico de 2,5 GB no worker (limite 4 GB), load do host < 2,2; resultado aceito pela validação (áudio + decodificação completa). Visual conferido: linha vermelha, título e subtítulo animados.
+- Achado de desempenho: o HyperFrames processa o vídeo inteiro em modo "layered composite" (~1,9 quadro/s) embora a animação dure 3,5 s. Proposta 0.5.1: renderizar no HyperFrames só a janela da abertura e concatenar o restante com FFmpeg (estimativa: ~8x mais rápido, memória menor).
+- Achado visual: no fluxo manual do Motion Studio, a prévia FFmpeg com título básico + abertura HyperFrames gera título duplicado. No modo automático com marca já é evitado. Corrigir no 0.5.1 (Motion Studio deve usar base sem sobreposição).
 - Divergência registrada: o projeto não é bloqueado em `awaiting_motion` (worker offline travaria o projeto); nova execução marca a anterior como `superseded`.
 
 ## Revisão do ChatGPT (arquiteto) — 2026-11-29
 Aprovou conceitualmente 0.4.1 e 0.5.0 condicionado a testes reais. Aplicado: trava FFmpeg/HyperFrames, cache Vision, saturação no Colorist, teste multimodal real, estado awaiting_motion. Planejado para 0.5.1: fila persistente em SQLite (WAL) com checkpoints e retomada, cancelamento de subprocessos, credencial própria do worker, Reviewer sobre o arquivo final com motion, QC de congelamento e sincronismo A/V. Recomendação: combo dedicado `cena-studio-vision` só com modelos multimodais. Prioridades 0.5.2 sincronização com batidas, 0.5.3 legendas (whisper.cpp sem AVX ou Faster-Whisper existente, benchmark antes).
 
 ## Pendências (bloqueios)
-1. Ativar o worker HyperFrames: `cd ~/cena-studio-ai && bash deploy/install-worker.sh` (usuário digita a senha).
 2. Checklist do arquiteto ainda aberto: render Commercial e Social reais, exportação final, abertura HyperFrames automática com marca, teste de recuperação após interrupção, validar NoNewPrivileges com o Chrome do HyperFrames, validar Low Light Recovery com filmagens reais escuras.
 3. Volume no disco raiz (32 GB livres). Migrar `studio_data` para /mnt/cena-arquivos requer autorização (mudança de infraestrutura).
 4. Rede do OmniRoute: ligação atual sobrevive a rebuilds/reinícios, não a recriação do container OmniRoute (criado por `docker run`). Definitivo exige alterar o comando de criação do OmniRoute — pedir autorização.
