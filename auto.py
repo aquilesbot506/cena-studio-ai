@@ -149,7 +149,7 @@ def qc(path, expected_duration, expected_size, goal=None, expected_frames=None):
     if not any(s.get("codec_type") == "audio" for s in streams):
         ok = False; findings.append("Falha: sem faixa de áudio.")
     rc, _, err = executor.run_capture(["ffmpeg", "-nostdin", "-hide_banner", "-stats", "-xerror", "-threads", "1", "-i", str(path),
-                                       "-vf", "scale=160:-2,blackdetect=d=0.4:pix_th=0.08,freezedetect=n=0.003:d=2", "-af", "volumedetect", "-f", "null", "-"], 900)
+                                       "-vf", "scale=160:-2,blackdetect=d=0.4:pix_th=0.08,freezedetect=n=0.003:d=2", "-af", "volumedetect", "-vsync", "0", "-f", "null", "-"], 900)
     log = err.decode(errors="replace")
     if rc:
         return False, findings + ["Falha: decodificação incompleta: " + log.strip().splitlines()[-1][:160] if log.strip() else "Falha: decodificação incompleta."]

@@ -235,6 +235,14 @@ def process(p, mode, finalize=True, candidate=False):
     temp=mix_effects(ROOT,project,plan,temp,work,run,THREADS)
     out_key=mode+("-candidate" if candidate else "")
     rendered={mode+"_overlay":bool(project.get("overlay")),"manifest_"+out_key:plan.get("manifest"),"version_"+out_key:uuid.uuid4().hex[:12]}
+    if not candidate:
+        # Manual render: same Reviewer as the automatic run (exact frames of the rendered manifest included);
+        # a rejected file is never promoted and the previous version stays published.
+        from auto import qc
+        ok,findings=qc(temp,total,(w,h),None,(plan.get("manifest") or {}).get("frames"))
+        if not ok:
+            shutil.rmtree(work,ignore_errors=True)
+            raise RuntimeError("Reviewer reprovou o arquivo; a versão anterior foi preservada. "+" ".join(f for f in findings if f.startswith("Falha")))
     with executor.promoting():  # never publish after a cancel; ordered against request_cancel
         temp.replace(output)
     shutil.rmtree(work,ignore_errors=True)

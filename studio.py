@@ -279,7 +279,9 @@ def register(app, root, lock, pid_path, load, change, probe, run, csrf):
                     title,subtitle,color,style,bool(logo)),encoding="utf-8")
                 job={"id":jid,"status":"preparing","source":source,"style":style,"title":title,
                      "width":meta["width"],"height":meta["height"],"duration":window,"full_duration":meta["duration"],
-                     "created":time.time()}
+                     "created":time.time(),
+                     # Frames of the frozen base, from the manifest published with it (the Reviewer requires them).
+                     "base_frames":(load(p).get("manifest_"+source) or {}).get("frames")}
                 change(p,motion_job=job)
                 if after_render:
                     prepare(p,jid)  # already inside the FFmpeg worker (automatic run / pending base)
@@ -354,13 +356,20 @@ def register(app, root, lock, pid_path, load, change, probe, run, csrf):
 
     def _publish(p,jid,out,folder,full,w,h):
         from auto import qc
-        # The joined file keeps exactly the frames of the frozen base it was made from (same edit, new opening).
-        try:
-            base_frames=int(json.loads(run(["ffprobe","-v","error","-count_frames","-select_streams","v:0","-show_entries",
-                                             "stream=nb_read_frames","-of","json",str(folder/"base.mp4")],900))["streams"][0]["nb_read_frames"])
-        except Exception:
-            base_frames=None
-        ok,findings=qc(out,full,(w,h),None,base_frames)
+        # The joined file keeps exactly the frames of the frozen base it was made from (same edit, new opening):
+        # recorded with the snapshot; counted on the base for older jobs; unknown blocks publication.
+        job=load(p).get("motion_job") or {}
+        base_frames=job.get("base_frames") if job.get("id")==jid else None
+        if not base_frames:
+            try:
+                base_frames=int(json.loads(run(["ffprobe","-v","error","-count_frames","-select_streams","v:0","-show_entries",
+                                                 "stream=nb_read_frames","-of","json",str(folder/"base.mp4")],900))["streams"][0]["nb_read_frames"])
+            except Exception:
+                base_frames=None
+        if base_frames:
+            ok,findings=qc(out,full,(w,h),None,base_frames)
+        else:
+            ok,findings=False,["Falha: não foi possível determinar a quantidade de quadros esperada; resultado não publicado."]
         import executor
         with executor.promoting(), lock:  # never publish after a cancel; ordered against request_cancel
             obj=load(p); item=obj.get("motion_job",{})

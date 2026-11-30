@@ -92,5 +92,8 @@ Patch pronto para A01+A04 (e earliest=0.6) foi bloqueado pela política local do
 - Render real Test 01 (0.6.1c): 900/900, 30,0 s, curva gancho→contexto→valorização→desenvolvimento→crescendo→clímax→respiro→encerramento. Mac: ~/Movies/CENA-Studio-Homologacao/Test_01-v0.6.1c-audio-corrigido-1080x1920.mp4.
 - Pendente para o merge: nova auditoria do ChatGPT e avaliação humana dos vídeos pelo usuário.
 
+## Auditoria final do ChatGPT (2026-11-30 ~16:00 UTC)
+Parecer favorável ao merge da 0.6.1, condicionado a A06/A07 e à avaliação humana. A06 (exportação/prévia manual passa pelo Reviewer antes de publicar) e A07 (junção HyperFrames só publica com contagem esperada conhecida: gravada no snapshot, ffprobe como fallback, senão bloqueia; -vsync 0 na contagem) aplicados e testados (engine 39/39, smoke 120/120, boundary 5/5) e implantados. v0.6.2 aprovada: Shot Intelligence, Narrative Planner, Music Director, Smart Sequencing, Creative Director, Creative Reviewer; o Creative Engine continua determinístico.
+
 ## Próxima ação exata
-Pedir ao ChatGPT a auditoria final da 0.6.1 (84b95c8..HEAD) e aguardar a avaliação humana dos vídeos; com ambos aprovados, backup + merge fast-forward na main + tag pelo usuário.
+Aguardar a avaliação humana dos vídeos (Mac: ~/Movies/CENA-Studio-Homologacao). Aprovada: backup → merge fast-forward de dev/v0.6.1 na main → tag v0.6.1 pelo usuário. Depois iniciar dev/v0.6.2 (Narrative Planner primeiro).
