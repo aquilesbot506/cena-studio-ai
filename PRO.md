@@ -1,6 +1,6 @@
 # CENA Studio AI PRO — 0.7.0-pro-alpha
 
-Integração inicial com o editor licenciado instalado separadamente. A aplicação web não distribui ou executa o pacote comercial. A versão anterior continua funcional. O Editor PRO é uma via independente: não substitui automaticamente o render publicado.
+Integração inicial com o editor licenciado instalado separadamente. A aplicação web não distribui ou executa o pacote comercial. O fluxo anterior foi preservado no código. O Editor PRO é uma via independente: não substitui automaticamente o render publicado.
 
 ## Atualizar servidor
 
@@ -31,7 +31,25 @@ O build inclui pro_editor.py e templates/pro.html pelo Dockerfile existente.
     cd cena-studio-ai
     python3 tools/pro-runner.py ~/Downloads/cena-pro-<id>.zip
 
-O runner cria pasta exclusiva em ~/CENA-PRO-projects, confere skill e ferramentas e inicia Claude Code interativo com permissões normais. Requer CLI autenticada, skill instalada e PATH correto. Não é sandbox por si só: use configuração de sandbox do runtime e um usuário dedicado para jobs não confiáveis. Não monte segredos ou outros projetos. O modo opcional --headless usa Claude Code print com permissões normais; configure as ferramentas no runtime antes, ele pode parar se uma permissão for negada. Não é um daemon remoto nem faz upload automático. Não publique sem revisão.
+O runner cria pasta exclusiva em ~/CENA-PRO-projects, confere skill e ferramentas e inicia Claude Code interativo com permissões normais. Requer CLI autenticada, skill instalada e PATH correto. Não é sandbox por si só: use configuração de sandbox do runtime e um usuário dedicado para jobs não confiáveis. Não monte segredos ou outros projetos. O modo opcional --headless usa Claude Code print com permissões normais; configure as ferramentas no runtime antes, ele pode parar se uma permissão for negada. O runner isoladamente não faz upload; o worker abaixo integra a fila. Não publique sem revisão.
+
+## Worker remoto (fila automática experimental)
+
+No servidor, após atualizar, gere uma credencial separada (revoga a anterior):
+
+    mkdir -p ~/.config/cena-studio
+    chmod 700 ~/.config/cena-studio
+    (umask 077; docker compose exec -T studio python pro_worker_token.py > ~/.config/cena-studio/pro-worker.token)
+
+Transfira o arquivo de token ao Mac por SCP/SSH ou outro canal privado; não cole no chat e não publique. O token só permite reclamar tarefas PRO e entregar resultados, nunca abrir o painel. Revogue gerando outro se for exposto. Use usuário dedicado e sandbox configurado no Claude Code, sem acesso a outros projetos ou credenciais. O worker não passa seu token no ambiente do agente, mas o isolamento de arquivos depende do sistema e runtime.
+
+No Mac, clone a branch (ou atualize), configure o Claude Code e a skill licenciada, abra um túnel SSH para o Studio (porta local 13100, se livre) ou use a URL HTTPS privada do Studio:
+
+    python3 tools/pro-worker.py --url http://127.0.0.1:13100 --token-file ~/.config/cena-studio/pro-worker.token
+
+Em outro terminal, mantenha o túnel aberto. O worker consulta a fila, baixa o ZIP, executa o Claude em modo print (sem bypass de permissões), procura CENA-FINAL.mp4, envia o candidato ao Studio. Uma tarefa por vez, reserva de 2 horas e subprocesso de até 90 minutos. A execução headless depende das permissões e das ferramentas do Claude no worker. O modo é experimental; faça um teste pequeno com --once, depois habilite uso contínuo. Não agende publicações. Os originais e projetos intermediários ficam no worker; limpe-os manualmente após aprovação, respeitando retenção dos dados.
+
+Na página Editor PRO, marque a autorização, clique em Enviar para edição PRO e atualize o estado. Resultados aparecem como versões externas para revisão. Se houver falha de ferramenta ou permissão, o job fica error, sem substituir a versão anterior. Se o worker cair, a reserva expira. A fila não compartilha o gate de CPU do servidor; use worker em outro computador, não execute o agente no Xeon em produção antes de homologar e integrar limites de recursos.
 
 ## OmniRoute e Linux
 
@@ -49,4 +67,4 @@ Abra um projeto real, baixe um ZIP pequeno, confirme os arquivos originais, impo
 
 ## Pendências
 
-Fila de jobs com worker autenticado, transferência automática, ponte OmniRoute validada para tool calling, adaptação Linux, composição/motion via pacote original, revisão automatizada e benchmark com Reel CENA de referência. A entrega atual não promete equivalência criativa com o Claude Desktop sem homologação.
+Homologação da fila e do worker headless em ambiente real, ponte OmniRoute validada para tool calling, adaptação Linux e gate de CPU, revisão audiovisual automatizada e benchmark com Reel CENA de referência. A entrega atual não promete equivalência criativa com o Claude Desktop sem homologação.
