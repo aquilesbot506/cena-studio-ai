@@ -29,6 +29,7 @@ import executor
 import creative_engine as engine
 import music as musiclib
 import direction
+import guide
 import time
 import uuid
 from flask import Blueprint, abort, jsonify, request
@@ -318,6 +319,7 @@ def run_auto(app, root, p, project, media, ctx):
                            "nos 2 primeiros segundos, contexto (plano aberto), desenvolvimento (médios e detalhes, valorização técnica de LED, som, luz), "
                            "crescendo com cortes cada vez mais curtos, clímax nos momentos mais intensos, respiro com plano longo e sem efeito, encerramento. "
                            + (f"A trilha tem {music_info['bpm']} BPM: durações em múltiplos de {round(60 / music_info['bpm'], 3)} s. " if music_info else "")
+                           + guide.prompt_rules(mode_key) + " "
                            + "Português brasileiro.")
             payload = {**brief, "midia": [{k: m[k] for k in ("id", "name", "duration", "width", "height", "audio")} for m in media],
                        "observacoes": observations,

@@ -1,0 +1,57 @@
+<template>
+  <style>
+    #root { position:absolute; inset:0; overflow:hidden; color:#fff; font-family:"Montserrat",sans-serif; }
+    .full { position:absolute; left:0; top:0; width:1080px; height:1920px; }
+    .hero { position:absolute; left:0; width:1080px; text-align:center; font-family:"League Gothic",sans-serif; text-transform:uppercase; line-height:.86; letter-spacing:.01em; }
+    .eyebrow { position:absolute; left:0; width:1080px; text-align:center; font-weight:300; font-size:30px; letter-spacing:.5em; text-indent:.5em; text-transform:uppercase; }
+    .eyebrow b { color:#ff3b47; font-weight:600; }
+    .rule { position:absolute; height:6px; background:#E50914; box-shadow:0 0 18px rgba(229,9,20,.7); }
+    .mask { position:absolute; overflow:hidden; }
+    .scrim { position:absolute; left:0; width:1080px; background:linear-gradient(180deg, rgba(8,8,8,0) 0%, rgba(8,8,8,.62) 45%, rgba(8,8,8,.62) 60%, rgba(8,8,8,0) 100%); }
+    .lt { position:absolute; left:120px; padding:20px 30px 22px 30px; border-left:8px solid #E50914; background:rgba(8,8,8,.78); }
+    .lt .n { font-family:"Space Mono",monospace; font-size:28px; color:#E50914; letter-spacing:.12em; }
+    .lt .t { font-family:"League Gothic",sans-serif; font-size:84px; line-height:.95; letter-spacing:.02em; text-transform:uppercase; }
+    .lt .s { font-weight:300; font-size:28px; letter-spacing:.32em; color:#d6d6da; text-transform:uppercase; }
+    .tag { position:absolute; padding:16px 24px; border-left:7px solid #E50914; background:rgba(8,8,8,.82); }
+    .tag .t { font-family:"League Gothic",sans-serif; font-size:64px; line-height:1; letter-spacing:.03em; text-transform:uppercase; }
+    .tag .s { font-weight:300; font-size:28px; letter-spacing:.3em; color:#d6d6da; text-transform:uppercase; }
+    .pin { position:absolute; left:0; top:0; transform-origin:0 0; transform:var(--m); }
+    .corner { position:absolute; width:22%; height:28%; border-color:#E50914; border-style:solid; border-width:0; filter:drop-shadow(0 0 8px rgba(229,9,20,.9)); }
+    .mono { font-family:"Space Mono",monospace; }
+
+    #m-word { top:560px; font-size:210px; }
+    #m-word span { display:inline-block; }
+    #m-num { position:absolute; left:120px; top:470px; font-size:30px; color:#E50914; letter-spacing:.2em; }
+    #m-lt { top:1040px; }
+    #m-svg { position:absolute; left:0; top:0; width:1080px; height:1920px; overflow:visible; }
+    #m-ptag { left:120px; top:340px; }
+    #m-scan { position:absolute; left:0; top:0; width:400px; height:1400px; }
+    #m-led-back { top:470px; font-size:760px; color:#fff; letter-spacing:.02em; text-shadow:0 0 60px rgba(229,9,20,.55); }
+    #m-led-sub { top:1150px; font-size:32px; }
+    #m-cut { position:absolute; left:0; top:0; width:1080px; height:1920px; object-fit:cover; }
+    
+  </style>
+  <div id="root" data-composition-id="montagem" data-width="1080" data-height="1920" data-duration="8">
+    <div id="m-a" class="clip" data-start="0" data-duration="1.5">
+      <div class="scrim" style="top:460px;height:420px"></div>
+      <div id="m-num" class="mono">02 — EQUIPE CENA</div>
+      <div class="mask" style="left:0;top:560px;width:1080px;height:190px"><div id="m-word" class="hero" style="top:0"><span>M</span><span>O</span><span>N</span><span>T</span><span>A</span><span>G</span><span>E</span><span>M</span></div></div>
+    </div>
+    <div id="m-b" class="clip" data-start="1.6" data-duration="1.8">
+      <div id="m-lt" class="lt"><div class="n">02 / PAINEL DE LED</div><div class="t">Módulo a módulo</div><div class="s">Encaixe e conexão</div></div>
+    </div>
+    <div id="m-c" class="clip" data-start="3.6" data-duration="1.9" data-layout-ignore>
+      <svg id="m-svg"><polygon id="m-poly" points="0,0 0,0 0,0 0,0" fill="rgba(229,9,20,.10)" stroke="#E50914" stroke-width="5" stroke-linejoin="round" pathLength="1"/></svg>
+      <div id="m-ptag" class="tag"><div class="t">Cada módulo</div><div class="s">No lugar certo</div></div>
+    </div>
+    <div id="m-d" class="clip" data-start="5.8" data-duration="2.2" style="z-index:1"><div id="m-led-back" class="hero">LED</div></div>
+    <video id="m-cut" class="clip" src="assets/recortes/r9491.webm" data-start="5.85" data-duration="2.15" data-media-start="0.35" data-track-index="1" muted playsinline data-layout-allow-occlusion style="z-index:2"></video>
+    <div id="m-d2" class="clip" data-start="6.2" data-duration="1.8" style="z-index:3"><div id="m-led-sub" class="eyebrow">PAINEL <b>·</b> DE <b>·</b> LED</div></div>
+  </div>
+  <script>
+    const tl = gsap.timeline({ paused: true });
+    
+tl.fromTo("#m-word span",{yPercent:110},{yPercent:0,duration:0.42,ease:"expo.out",stagger:0.045,immediateRender:true},0.05);    tl.fromTo("#m-num",{opacity:0,x:-30},{opacity:1,x:0,duration:0.35,immediateRender:true},0.15);    tl.to("#m-word span",{yPercent:-110,duration:0.25,ease:"power3.in",stagger:0.02},1.2);    tl.fromTo("#m-lt",{x:-80,opacity:0},{x:0,opacity:1,duration:0.45,ease:"expo.out",immediateRender:true},1.65);    tl.fromTo("#m-lt .t",{clipPath:"inset(0% 100% 0% 0%)"},{clipPath:"inset(0% 0% 0% 0%)",duration:0.5,ease:"expo.inOut",immediateRender:true},1.75);    tl.to("#m-lt",{x:-60,opacity:0,duration:0.25,ease:"power2.in"},3.15);    tl.fromTo("#m-poly",{strokeDasharray:"1 1",strokeDashoffset:1},{strokeDashoffset:0,duration:0.8,ease:"power2.inOut",immediateRender:true},3.65);    tl.fromTo("#m-ptag",{y:-30,opacity:0},{y:0,opacity:1,duration:0.4,ease:"expo.out",immediateRender:true},4.1);    tl.to("#m-poly",{opacity:0,duration:0.2},5.25);tl.to("#m-ptag",{opacity:0,duration:0.2},5.25);    tl.fromTo("#m-led-back",{scale:0.82,opacity:0},{scale:1,opacity:0.96,duration:0.7,ease:"expo.out",immediateRender:true},5.85);    tl.fromTo("#m-led-back",{yPercent:0},{yPercent:-4,duration:2.1,ease:"none",immediateRender:true},5.85);    tl.fromTo("#m-led-sub",{opacity:0,scale:0.92},{opacity:1,scale:1,duration:0.6,immediateRender:true},6.3);    tl.set("#m-poly",{attr:{points:"343.7,1736.3 445.3,335.9 881.3,305.2 491.3,1714.3"}},3.6);    tl.set("#m-poly",{attr:{points:"344.6,1722.3 446.6,323.2 884.1,294.6 491.6,1701.7"}},3.633);    tl.set("#m-poly",{attr:{points:"345.4,1708.3 447.9,310.5 887.0,284.0 492.0,1689.1"}},3.667);    tl.set("#m-poly",{attr:{points:"345.4,1708.3 447.9,310.4 887.0,284.0 492.0,1689.1"}},3.7);    tl.set("#m-poly",{attr:{points:"346.3,1695.1 449.2,296.9 889.8,273.5 492.4,1677.0"}},3.733);    tl.set("#m-poly",{attr:{points:"347.1,1681.8 450.5,283.4 892.7,262.9 492.7,1664.9"}},3.767);    tl.set("#m-poly",{attr:{points:"348.0,1668.5 451.7,269.8 895.5,252.3 493.1,1652.8"}},3.8);    tl.set("#m-poly",{attr:{points:"348.0,1668.5 451.7,269.8 895.5,252.2 493.1,1652.8"}},3.833);    tl.set("#m-poly",{attr:{points:"348.8,1656.0 453.1,256.6 898.2,242.4 493.5,1641.4"}},3.867);    tl.set("#m-poly",{attr:{points:"349.6,1643.5 454.5,243.3 900.9,232.5 493.9,1629.9"}},3.9);    tl.set("#m-poly",{attr:{points:"350.5,1631.0 455.8,230.0 903.5,222.6 494.3,1618.4"}},3.933);    tl.set("#m-poly",{attr:{points:"350.5,1631.0 455.8,230.0 903.5,222.8 494.3,1618.4"}},3.967);    tl.set("#m-poly",{attr:{points:"351.3,1619.2 457.1,217.7 906.3,212.2 494.7,1607.6"}},4.0);    tl.set("#m-poly",{attr:{points:"352.1,1607.4 458.3,205.5 909.2,201.6 495.1,1596.8"}},4.033);    tl.set("#m-poly",{attr:{points:"353.0,1595.5 459.6,193.2 912.1,191.0 495.5,1586.1"}},4.067);    tl.set("#m-poly",{attr:{points:"353.0,1595.5 459.6,193.2 912.2,191.0 495.5,1586.1"}},4.1);    tl.set("#m-poly",{attr:{points:"353.7,1584.5 460.7,181.9 914.8,181.5 495.9,1576.1"}},4.133);    tl.set("#m-poly",{attr:{points:"354.5,1573.4 461.8,170.5 917.6,171.9 496.4,1566.1"}},4.167);    tl.set("#m-poly",{attr:{points:"355.3,1562.3 462.9,159.1 920.2,162.3 496.8,1556.1"}},4.2);    tl.set("#m-poly",{attr:{points:"355.3,1562.3 462.9,159.1 920.3,162.2 496.8,1556.1"}},4.233);    tl.set("#m-poly",{attr:{points:"356.2,1551.6 464.2,146.8 924.5,148.7 497.2,1546.4"}},4.267);    tl.set("#m-poly",{attr:{points:"357.0,1540.9 465.5,134.4 928.8,135.2 497.7,1536.8"}},4.3);    tl.set("#m-poly",{attr:{points:"357.9,1530.2 466.7,122.0 933.1,121.7 498.1,1527.2"}},4.333);    tl.set("#m-poly",{attr:{points:"357.9,1530.2 466.8,122.1 933.1,121.7 498.1,1527.2"}},4.367);    tl.set("#m-poly",{attr:{points:"358.6,1520.1 467.8,114.7 935.4,114.4 498.7,1518.1"}},4.4);    tl.set("#m-poly",{attr:{points:"359.3,1510.0 468.9,107.4 937.7,107.2 499.4,1509.1"}},4.433);    tl.set("#m-poly",{attr:{points:"360.0,1500.0 470.0,100.0 940.0,100.0 500.0,1500.0"}},4.467);    tl.set("#m-poly",{attr:{points:"360.0,1500.0 470.0,100.0 940.0,100.0 500.0,1500.0"}},4.5);    tl.set("#m-poly",{attr:{points:"360.8,1490.6 471.2,88.5 943.3,90.0 500.5,1491.4"}},4.533);    tl.set("#m-poly",{attr:{points:"361.6,1481.2 472.4,77.0 946.5,80.0 501.1,1482.8"}},4.567);    tl.set("#m-poly",{attr:{points:"362.4,1471.7 473.6,65.5 949.8,70.1 501.6,1474.2"}},4.6);    tl.set("#m-poly",{attr:{points:"362.4,1471.7 473.6,65.5 949.8,70.0 501.6,1474.3"}},4.633);    tl.set("#m-poly",{attr:{points:"363.2,1462.9 474.8,54.2 953.0,60.5 502.1,1466.1"}},4.667);    tl.set("#m-poly",{attr:{points:"363.9,1454.0 476.0,42.9 956.2,50.9 502.6,1458.0"}},4.7);    tl.set("#m-poly",{attr:{points:"364.7,1445.2 477.2,31.6 959.4,41.3 503.1,1449.9"}},4.733);    tl.set("#m-poly",{attr:{points:"364.7,1445.2 477.2,31.6 959.4,41.2 503.1,1449.9"}},4.767);    tl.set("#m-poly",{attr:{points:"365.5,1437.0 478.4,20.6 962.6,31.6 503.6,1442.4"}},4.8);    tl.set("#m-poly",{attr:{points:"366.2,1428.7 479.7,9.6 965.9,21.9 504.2,1434.9"}},4.833);    tl.set("#m-poly",{attr:{points:"367.0,1420.5 480.9,-1.4 969.2,12.3 504.7,1427.4"}},4.867);    tl.set("#m-poly",{attr:{points:"367.0,1420.5 480.9,-1.4 969.2,12.3 504.7,1427.4"}},4.9);    tl.set("#m-poly",{attr:{points:"367.7,1412.8 482.1,-12.3 972.4,2.9 505.2,1420.3"}},4.933);    tl.set("#m-poly",{attr:{points:"368.5,1405.1 483.4,-23.2 975.6,-6.5 505.7,1413.2"}},4.967);    tl.set("#m-poly",{attr:{points:"369.2,1397.4 484.6,-34.1 978.7,-16.0 506.2,1406.2"}},5.0);    tl.set("#m-poly",{attr:{points:"369.2,1397.4 484.6,-34.1 978.7,-16.0 506.2,1406.2"}},5.033);    tl.set("#m-poly",{attr:{points:"369.9,1390.2 485.9,-44.4 982.0,-25.4 506.7,1399.7"}},5.067);    tl.set("#m-poly",{attr:{points:"370.7,1383.0 487.2,-54.7 985.3,-34.8 507.3,1393.2"}},5.1);    tl.set("#m-poly",{attr:{points:"371.4,1375.9 488.5,-65.0 988.7,-44.2 507.8,1386.7"}},5.133);    tl.set("#m-poly",{attr:{points:"371.4,1375.9 488.5,-65.0 988.6,-44.2 507.8,1386.7"}},5.167);    tl.set("#m-poly",{attr:{points:"372.1,1369.3 489.8,-75.4 991.8,-53.6 508.3,1380.7"}},5.2);    tl.set("#m-poly",{attr:{points:"372.8,1362.7 491.0,-85.7 994.9,-63.0 508.7,1374.7"}},5.233);    tl.set("#m-poly",{attr:{points:"373.5,1356.1 492.3,-96.0 998.1,-72.4 509.2,1368.7"}},5.267);    tl.set("#m-poly",{attr:{points:"373.5,1356.1 492.3,-96.0 998.1,-72.4 509.2,1368.7"}},5.3);    tl.set("#m-poly",{attr:{points:"374.1,1350.1 493.5,-106.3 1001.1,-81.3 509.7,1363.2"}},5.333);    tl.set("#m-poly",{attr:{points:"374.7,1344.1 494.7,-116.6 1004.1,-90.2 510.1,1357.6"}},5.367);    tl.set("#m-poly",{attr:{points:"375.3,1338.0 495.9,-126.9 1007.1,-99.2 510.6,1352.0"}},5.4);    tl.set("#m-poly",{attr:{points:"375.3,1338.0 495.9,-126.9 1007.1,-99.2 510.6,1352.1"}},5.433);    tl.set("#m-poly",{attr:{points:"375.9,1332.5 497.1,-137.2 1009.9,-107.8 511.1,1346.9"}},5.467);
+    window.__timelines["montagem"] = tl;
+  </script>
+</template>

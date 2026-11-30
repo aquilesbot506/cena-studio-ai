@@ -2,7 +2,7 @@ import os, json, uuid, shutil, subprocess, threading, queue, secrets, hmac, time
 from pathlib import Path
 from studio import register as register_studio
 from intelligence import register as register_intelligence, ai_settings, chat_json, vision_plan, AIError
-from sound import register as register_sound, mix_effects, scene_text_filter
+from sound import register as register_sound, mix_effects, scene_text_filter, master_loudness
 from creative import register as register_creative, create_storyboard, ai_config_status
 from intelligence import gateway
 from system import register as register_system
@@ -31,6 +31,8 @@ VIDEO = {".mp4", ".mov", ".mkv", ".webm", ".m4v"}
 AUDIO = {".mp3", ".wav", ".m4a", ".aac", ".flac", ".ogg"}
 FORMATS = {"9:16":(1080,1920), "16:9":(1920,1080), "1:1":(1080,1080), "4:5":(1080,1350)}
 LOOKS = {"Natural":"eq=contrast=1.02:saturation=1.02", "Dark Premium":"eq=contrast=1.15:brightness=-0.035:saturation=0.85", "Cinematic Contrast":"eq=contrast=1.12:saturation=1.08:gamma=0.98", "Warm Cinema":"colorbalance=rs=.04:bs=-.04,eq=contrast=1.08", "Film Look":"eq=contrast=0.96:saturation=0.8:gamma=1.04", "Preto e branco":"hue=s=0", "Low Light Recovery":"eq=gamma=1.18:contrast=0.98:brightness=0.02:saturation=1.04,unsharp=5:5:0.25", "Neon Night":"eq=contrast=1.12:saturation=1.18:gamma=0.97,colorbalance=bs=0.05:rs=0.03:bh=-0.03,unsharp=5:5:0.3", "Teal & Orange":"colorbalance=rs=-0.05:bs=0.07:rh=0.07:bh=-0.07,eq=contrast=1.08:saturation=1.08"}
+# CENA film LUT (from the approved Reel: filmic curve, lifted blacks without crushing, magenta -> carmine; keeps skin and LEDs)
+LOOKS["CENA Filme"] = "lut3d=file=" + str(Path(__file__).resolve().parent / "static" / "luts" / "cena.cube")
 STYLES = {"Cinematográfico":4, "High Energy":2, "Institucional premium":5, "Equipment Showcase":3, "Behind the Scenes":4, "Comercial Ads":3, "Minimalista Premium":5, "Technology Motion":3}
 
 @app.before_request
@@ -233,6 +235,7 @@ def process(p, mode, finalize=True, candidate=False):
     else:
         run(["ffmpeg","-nostdin","-loglevel","error","-y","-i",str(joined),"-c","copy","-movflags","+faststart",str(temp)])
     temp=mix_effects(ROOT,project,plan,temp,work,run,THREADS)
+    temp=master_loudness(temp,work,run)  # -14 LUFS, true peak -1 dBTP (Reels/Instagram), picture copied
     out_key=mode+("-candidate" if candidate else "")
     rendered={mode+"_overlay":bool(project.get("overlay")),"manifest_"+out_key:plan.get("manifest"),"version_"+out_key:uuid.uuid4().hex[:12]}
     if not candidate:

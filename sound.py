@@ -157,3 +157,22 @@ def register(app,root,lock,pid_path,load,change,csrf):
             change(p,sound_text=result,preview_available=False,export_available=False,status="planned",progress=100)
         return jsonify(result)
     app.register_blueprint(bp)
+
+
+def master_loudness(path,work,run,target=-14.0,peak=-1.5):
+    """Two-pass EBU R128 normalisation of the final mix to the Reels target (editor-video quality gate: -14 LUFS,
+    true peak under -1 dBTP). The picture is copied; a file without audio is returned as is."""
+    import json as _json, subprocess as _sp
+    probe=_sp.run(["ffmpeg","-nostdin","-hide_banner","-i",str(path),"-map","0:a:0?","-af",
+                   f"loudnorm=I={target}:TP={peak}:LRA=11:print_format=json","-f","null","-"],capture_output=True,timeout=900)
+    err=probe.stderr.decode(errors="replace")
+    k=err.rfind("{")
+    if k<0 or "input_i" not in err[k:]: return path
+    m=_json.loads(err[k:err.rfind("}")+1])
+    if m.get("input_i") in (None,"-inf") or float(m["input_i"])<-70: return path   # silence: nothing to normalise
+    out=Path(work)/"mastered.mp4"
+    run(["ffmpeg","-nostdin","-loglevel","error","-y","-i",str(path),"-map","0:v:0","-map","0:a:0","-c:v","copy",
+         "-af",f"loudnorm=I={target}:TP={peak}:LRA=11:measured_I={m['input_i']}:measured_TP={m['input_tp']}:"
+               f"measured_LRA={m['input_lra']}:measured_thresh={m['input_thresh']}:offset={m['target_offset']}:linear=true,"
+               "aresample=48000,aformat=sample_fmts=fltp:channel_layouts=stereo","-c:a","aac","-b:a","192k","-ac","2","-movflags","+faststart",str(out)])
+    return out

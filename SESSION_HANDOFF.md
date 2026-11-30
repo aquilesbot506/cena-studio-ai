@@ -102,5 +102,12 @@ Parecer favorável ao merge da 0.6.1, condicionado a A06/A07 e à avaliação hu
 - Branch de trabalho: **dev/v0.6.2** (a partir da main). A referência ficou só na sessão do Claude (não está no servidor);
   para o Reference Studio, pedir ao usuário que a envie pelo app.
 
+## Skill editor-video como orientação do app (2026-11-30 ~16:40 UTC)
+O usuário pediu que o app use a skill editor-video (EDIT IA PRO) como orientação de edição. A referência "CENA REEL
+bastidores" foi feita por essa skill no Mac (~/EDIT-IA-PRO/bastidores-camara-2/reel-cena). Feito em dev/v0.6.2:
+guide.py (regras no prompt do Director), EDITING_GUIDE.md (mapa regra → app → situação), look "CENA Filme" (LUT da
+referência), masterização final em -14 LUFS (sound.master_loudness), kit de motion e partes do projeto de referência em
+motion-library/. engine 42/42.
+
 ## Próxima ação exata
-REEL.md, passo 1: baixar Anton e Bebas Neue (OFL, com licenças) para o repositório, rasterizador tipográfico (Pillow) com tracking, templates impact_title e chapter_lower_third; depois protótipo de render Reel sobre o projeto 'Bastidores Evento' (feb13245) com roteiro escrito à mão.
+Smoke + implantação desta rodada; avisar o ChatGPT; depois REEL.md passo 2 (protótipo CENA Reel com o kit e a LUT sobre 'Bastidores Evento').

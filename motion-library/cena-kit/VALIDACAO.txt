@@ -1,0 +1,1 @@
+13 arquivos HTML: scripts inline verificados com node --check. Catálogo JSON válido. Não houve preview/render HyperFrames neste ambiente.

@@ -194,6 +194,26 @@ tail = [{"arquivo": "a", "inicio": 0.0, "duracao": 7.49}, {"arquivo": "z", "inic
 st2 = music.soft_snap(tail, [0.25 + 0.5 * k for k in range(30)], mtail, tolerance=0.26)
 check("soft snap usa a outra batida quando a mais próxima não cabe no material", abs(st2[0]["duracao"] - 7.75) < 1e-6 and abs(st2[1]["duracao"] - 2.25) < 1e-6, st2)
 
+# ---------------------------------------------------------------- editing guidelines (editor-video skill)
+import guide  # noqa: E402
+rules = guide.prompt_rules("cinematic")
+check("diretrizes de edição no prompt do Director (compactas)", len(rules) < 2600 and "DIREÇÃO POR BLOCOS" in rules
+      and "FIDELIDADE" in rules and "2 a 4 s" in rules, len(rules))
+lut = Path(__file__).resolve().parent.parent / "static" / "luts" / "cena.cube"
+lut_out = WORK / "lut.png"
+sh(["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", "testsrc2=size=320x568:d=0.1", "-vf", f"lut3d=file={lut}", "-frames:v", "1", str(lut_out)])
+check("LUT CENA Filme aplica no FFmpeg", lut_out.is_file() and lut_out.stat().st_size > 1000)
+quiet = WORK / "quiet.mp4"
+sh(["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", "testsrc2=size=320x568:r=30:d=6", "-f", "lavfi", "-i", "sine=frequency=330:duration=6",
+    "-af", "volume=-30dB", "-pix_fmt", "yuv420p", "-c:v", "libx264", "-preset", "ultrafast", "-shortest", str(quiet)])
+import sound  # noqa: E402,F811
+mastered = sound.master_loudness(quiet, WORK, run)
+meas = subprocess.run(["ffmpeg", "-nostdin", "-hide_banner", "-i", str(mastered), "-af", "ebur128=peak=true", "-f", "null", "-"],
+                      capture_output=True).stderr.decode(errors="replace")
+import re as _re  # noqa: E402
+ii = _re.findall(r"I:\s+(-?[\d.]+) LUFS", meas)
+check("masterização final em -14 LUFS (portão da skill)", ii and abs(float(ii[-1]) + 14) <= 1.0, ii[-1:] if ii else meas[-200:])
+
 # ---------------------------------------------------------------- resolve (frames)
 m60 = [{"id": "s", "duration": 5.0, "fps": 60, "width": 1920, "height": 1080, "audio": True}]
 man = engine.resolve([{"arquivo": "s", "inicio": 3.0, "duracao": 1.5, "velocidade": 0.5, "transicao": "dissolve", "dur_transicao": 0.6},

@@ -1,0 +1,74 @@
+[
+  {
+    "id": "impact-title",
+    "nome": "Título de impacto",
+    "duracao": 3,
+    "arquivo": "motions/impact-title/index.html"
+  },
+  {
+    "id": "kinetic-type",
+    "nome": "Tipografia cinética",
+    "duracao": 3,
+    "arquivo": "motions/kinetic-type/index.html"
+  },
+  {
+    "id": "mask-reveal",
+    "nome": "Revelação por máscara",
+    "duracao": 3,
+    "arquivo": "motions/mask-reveal/index.html"
+  },
+  {
+    "id": "equipment-callout",
+    "nome": "Callout técnico",
+    "duracao": 3,
+    "arquivo": "motions/equipment-callout/index.html"
+  },
+  {
+    "id": "outline-trace",
+    "nome": "Contorno animado",
+    "duracao": 3,
+    "arquivo": "motions/outline-trace/index.html"
+  },
+  {
+    "id": "diagonal-wipe",
+    "nome": "Transição diagonal",
+    "duracao": 3,
+    "arquivo": "motions/diagonal-wipe/index.html"
+  },
+  {
+    "id": "scan-hud",
+    "nome": "Scanner tecnológico",
+    "duracao": 3,
+    "arquivo": "motions/scan-hud/index.html"
+  },
+  {
+    "id": "countdown",
+    "nome": "Contagem regressiva",
+    "duracao": 3,
+    "arquivo": "motions/countdown/index.html"
+  },
+  {
+    "id": "beat-bars",
+    "nome": "Barras rítmicas",
+    "duracao": 3,
+    "arquivo": "motions/beat-bars/index.html"
+  },
+  {
+    "id": "lower-third",
+    "nome": "Identificação editorial",
+    "duracao": 3,
+    "arquivo": "motions/lower-third/index.html"
+  },
+  {
+    "id": "depth-type",
+    "nome": "Tipografia em profundidade",
+    "duracao": 3,
+    "arquivo": "motions/depth-type/index.html"
+  },
+  {
+    "id": "end-signature",
+    "nome": "Assinatura final",
+    "duracao": 3,
+    "arquivo": "motions/end-signature/index.html"
+  }
+]
