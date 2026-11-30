@@ -257,7 +257,10 @@ if r.status_code != 404:
     check("gate recusa claim com FFmpeg renderizando", client.post("/api/studio/claim", headers=HDR).status_code == 204)
     gate.release_ffmpeg()
     r = client.post("/api/studio/jobs", headers=HDR, json={"project": pid, "source": "export", "title": "Segundo job"})
-    check("segundo job Motion na fila", r.status_code == 202, r.data[:200])
+    check("base com título básico é re-renderizada sem título antes da abertura", r.status_code == 202 and r.get_json().get("status") == "waiting_base", r.data[:200])
+    obj = wait(pid, 400)
+    check("abertura enfileirada automaticamente após a nova base", obj["overlay"] is False and obj.get("export_overlay") is False
+          and obj.get("motion_job", {}).get("status") == "queued" and not obj.get("pending_motion"), (obj.get("export_overlay"), obj.get("motion_job", {}).get("status")))
     results = []
     def _claim():
         results.append(studio.app.test_client().post("/api/studio/claim", headers=HDR).status_code)
@@ -392,7 +395,21 @@ if r.status_code != 404:
                             "--gsap", str(tools / "gsap.min.js"), "--cli", str(cli), "--once"], env=env, capture_output=True, text=True, timeout=300)
         logs.append(w.stdout[-200:] + w.stderr[-200:])
         if client.get(f"/api/creative/{pid6}", headers=AUTH).get_json()["motion_job"]["status"] != "queued": break
-    obj = client.get(f"/api/creative/{pid6}", headers=AUTH).get_json()
+    for _ in range(600):  # the joined final video is produced by the FFmpeg queue after the upload
+        obj = client.get(f"/api/creative/{pid6}", headers=AUTH).get_json()
+        if obj["motion_job"]["status"] not in ("finalizing", "running", "queued") and obj["status"] not in ("queued", "rendering", "analyzing"): break
+        time.sleep(0.2)
+    check("HyperFrames recebe só a janela da abertura", obj["motion_job"]["duration"] <= 4.0 and obj["motion_job"]["full_duration"] > 5,
+          (obj["motion_job"]["duration"], obj["motion_job"].get("full_duration")))
+    final = DATA / pid6 / "motion" / obj["motion_job"]["id"] / "final.mp4"
+    fd = float(probe(final)["format"]["duration"]) if final.is_file() else 0
+    check("vídeo final = abertura + restante, duração completa", abs(fd - obj["motion_job"]["full_duration"]) < 0.5, fd)
+    dl = (obj.get("deliverable") or {}).get("preview", {})
+    check("manifesto de entrega aponta para o vídeo final aprovado", dl.get("source") == "hyperframes" and dl.get("qc_passed"), dl)
+    served = client.get(f"/api/projects/{pid6}/media/preview", headers=AUTH)
+    check("download principal entrega o final com abertura", served.status_code == 200 and len(served.data) == final.stat().st_size, served.status_code)
+    raw = client.get(f"/api/projects/{pid6}/media/preview?raw=1", headers=AUTH)
+    check("versão FFmpeg continua acessível (?raw=1)", raw.status_code == 200 and len(raw.data) == (DATA / pid6 / "preview.mp4").stat().st_size)
     check("worker real: CSRF trocado durante o job e upload repetido", studio.TOKEN.startswith("rotated"), studio.TOKEN[:8])
     check("worker real: abertura entregue e validada", obj["motion_job"]["status"] == "ready" and obj["auto_run"]["status"] == "done",
           (obj["motion_job"].get("status"), obj["auto_run"]["status"], logs))

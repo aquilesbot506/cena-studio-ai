@@ -131,6 +131,9 @@ def validate_plan(plan, media, goal):
     return {"titulo":str(plan.get("titulo","CENA"))[:120],"roteiro":str(plan.get("roteiro",""))[:10000],"cortes":cuts,"duracao":round(total,2)}
 
 def process(p, mode, finalize=True, candidate=False):
+    if mode.startswith("motion:"):
+        app.extensions["cena_motion_finalize"](p, mode.split(":",1)[1], THREADS)
+        return
     project=change(p,status="analyzing",progress=5,error="")
     media=[]
     for item in project["media"]:
@@ -196,10 +199,19 @@ def process(p, mode, finalize=True, candidate=False):
     temp=mix_effects(ROOT,project,plan,temp,work,run,THREADS)
     temp.replace(output)
     shutil.rmtree(work,ignore_errors=True)
+    rendered={mode+"_overlay":bool(project.get("overlay"))}
+    if not candidate:
+        # A new FFmpeg version of this output replaces whatever was delivered before for it.
+        dl=dict(project.get("deliverable") or {}); dl.pop(mode,None); rendered["deliverable"]=dl
     if finalize:
-        change(p,status="ready" if mode=="export" else "preview_ready",progress=100,**{mode+"_available":True})
+        change(p,status="ready" if mode=="export" else "preview_ready",progress=100,**{mode+"_available":True},**rendered)
+        pending=load(p).get("pending_motion")
+        if pending and pending.get("source")==mode:
+            change(p,pending_motion=None)
+            try: app.extensions["cena_motion_enqueue"](pending,after_render=True)
+            except Exception as e: change(p,warning="Abertura HyperFrames não enfileirada: "+str(getattr(e,"description",e))[:200])
     elif not candidate:
-        change(p,progress=95,**{mode+"_available":True})
+        change(p,progress=95,**{mode+"_available":True},**rendered)
     else:
         change(p,progress=95)
 
@@ -288,7 +300,15 @@ def download_plan(pid):
 @app.get("/api/projects/<pid>/media/<kind>")
 def media_file(pid,kind):
     if kind not in ("preview","export","preview-candidate","export-candidate"): abort(404)
-    return send_from_directory(pid_path(pid),kind+".mp4",as_attachment=(kind=="export"),conditional=True)
+    p=pid_path(pid)
+    item=(load(p).get("deliverable") or {}).get(kind)
+    if item and request.args.get("raw")!="1":
+        # The approved final artifact (e.g. with the HyperFrames opening) is what the user downloads and watches.
+        art=(p/item["artifact"]).resolve()
+        if art.is_file() and p.resolve() in art.parents:
+            return send_from_directory(art.parent,art.name,as_attachment=(kind=="export"),conditional=True,
+                                       download_name=f"{kind}.mp4")
+    return send_from_directory(p,kind+".mp4",as_attachment=(kind=="export"),conditional=True)
 
 # Startup recovery: work that was queued or running survives a restart (persistent queue).
 _requeued,_failed=TASKS.recover()
@@ -306,6 +326,7 @@ threading.Thread(target=worker,daemon=True,name="render-worker").start()
 
 register_studio(app, ROOT, LOCK, pid_path, load, change, probe, run, TOKEN)
 app.extensions["cena_ffmpeg_queue"]=TASKS.qsize
+app.extensions["cena_tasks"]=TASKS
 register_creative(app, ROOT, LOCK, pid_path, load, change, validate_plan, probe, TOKEN)
 register_sound(app, ROOT, LOCK, pid_path, load, change, TOKEN)
 register_intelligence(app,ROOT,LOCK,pid_path,load,TOKEN)

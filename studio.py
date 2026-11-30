@@ -16,6 +16,7 @@ MOTIONS = {"minimal": "Minimalista premium", "impact": "High Energy", "tech": "T
 HEX = re.compile(r"^#[0-9a-fA-F]{6}$")
 BUSY = {"queued", "running"}
 from gate import MOTION_LEASE as LEASE  # single lease constant shared with the render gate
+OPENING_WINDOW = 4.0  # seconds rendered by HyperFrames (intro 3.5 s + fade); the rest is joined by FFmpeg
 
 def safe_id(value):
     return isinstance(value, str) and re.fullmatch(r"[0-9a-f]{32}", value)
@@ -244,6 +245,13 @@ def register(app, root, lock, pid_path, load, change, probe, run, csrf):
             base=p/(source+".mp4")
             if not obj.get(source+"_available") or not base.is_file():
                 abort(400,"Gere primeiro a prévia ou exportação FFmpeg")
+            if obj.get(source+"_overlay", obj.get("overlay")) and not after_render:
+                # The base carries FFmpeg's basic title: re-render it without the title first, then queue this
+                # opening automatically (one owner for the opening, no duplicate title).
+                pending={k:v for k,v in data.items() if k in ("project","source","title","subtitle","motion","accent","brand","kit")}
+                change(p,overlay=False,pending_motion=pending,status="queued",progress=0,error="")
+                app.extensions["cena_tasks"].put((p,source))
+                return {"status":"waiting_base","message":"Renderizando a base sem o título básico; a abertura entra na fila em seguida."}
             title=str(data.get("title") or obj["name"])[:100]
             subtitle=str(data.get("subtitle") or "")[:120]
             try:
@@ -261,20 +269,68 @@ def register(app, root, lock, pid_path, load, change, probe, run, csrf):
                 subtitle=subtitle or kit["preset"]["subtitle"]
             jid=uuid.uuid4().hex; folder=p/"motion"/jid; folder.mkdir(parents=True)
             try:
-                # Snapshot by hard link: later atomic replacement of the base does not affect this job.
-                os.link(base,folder/"footage.mp4")
-                meta=probe(folder/"footage.mp4")
+                # Snapshot of the full video by hard link (later replacement of the base does not affect this job);
+                # HyperFrames only receives the opening window.
+                os.link(base,folder/"base.mp4")
+                meta=probe(folder/"base.mp4")
+                window=round(min(meta["duration"],OPENING_WINDOW),3)
+                run(["ffmpeg","-nostdin","-v","error","-y","-threads","1","-i",str(folder/"base.mp4"),"-t",str(window),
+                     "-c:v","libx264","-preset","veryfast","-crf","16","-pix_fmt","yuv420p","-r","30",
+                     "-c:a","aac","-ar","48000","-ac","2","-threads","1",str(folder/"footage.mp4")],120)
                 if logo: shutil.copyfile(logo,folder/"logo.png")
-                (folder/"index.html").write_text(composition(meta["width"],meta["height"],meta["duration"],
+                (folder/"index.html").write_text(composition(meta["width"],meta["height"],window,
                     title,subtitle,color,style,bool(logo)),encoding="utf-8")
                 job={"id":jid,"status":"queued","source":source,"style":style,"title":title,
-                     "width":meta["width"],"height":meta["height"],"duration":meta["duration"],"created":time.time()}
+                     "width":meta["width"],"height":meta["height"],"duration":window,"full_duration":meta["duration"],
+                     "created":time.time()}
                 change(p,motion_job=job)
             except Exception:
                 shutil.rmtree(folder,ignore_errors=True); raise
         return job
 
     app.extensions["cena_motion_enqueue"]=enqueue
+
+    def finalize(p, jid, threads="2"):
+        """FFmpeg queue task: opening (HyperFrames) + rest of the snapshot → final.mp4, Reviewer, delivery manifest."""
+        from auto import qc
+        with lock:
+            item=load(p).get("motion_job",{})
+            if item.get("id")!=jid or item.get("status")!="finalizing": return
+        folder=p/"motion"/jid; out=folder/"final.tmp.mp4"
+        w,h=item["width"],item["height"]; window=item["duration"]; full=item.get("full_duration",window)
+        fast=item["source"]=="preview"
+        enc=["-c:v","libx264","-preset","ultrafast" if fast else "veryfast","-crf","24" if fast else "19","-pix_fmt","yuv420p",
+             "-threads",threads,"-c:a","aac","-ar","48000","-ac","2","-movflags","+faststart"]
+        norm_v=f"fps=30,scale={w}:{h},setsar=1,format=yuv420p"; norm_a="aresample=48000,aformat=channel_layouts=stereo"
+        change(p,status="rendering",progress=90)
+        if full-window>0.1:
+            run(["ffmpeg","-nostdin","-v","error","-y","-filter_complex_threads",threads,"-i",str(folder/"motion.mp4"),
+                 "-ss",str(window),"-i",str(folder/"base.mp4"),"-filter_complex",
+                 f"[0:v]{norm_v}[v0];[1:v]{norm_v}[v1];[0:a]{norm_a}[a0];[1:a]{norm_a}[a1];[v0][a0][v1][a1]concat=n=2:v=1:a=1[v][a]",
+                 "-map","[v]","-map","[a]",*enc,str(out)],3600)
+        else:
+            run(["ffmpeg","-nostdin","-v","error","-y","-i",str(folder/"motion.mp4"),"-vf",norm_v,"-af",norm_a,*enc,str(out)],3600)
+        ok,findings=qc(out,full,(w,h))
+        with lock:
+            obj=load(p); item=obj.get("motion_job",{})
+            if item.get("id")!=jid: out.unlink(missing_ok=True); return
+            state={"status":"preview_ready" if item["source"]=="preview" else "ready","progress":100}
+            if not obj.get(item["source"]+"_available"): state={"status":"planned","progress":100}
+            if ok:
+                out.replace(folder/"final.mp4")
+                item.update(status="ready",finished=time.time(),qc=findings)
+                deliverable=dict(obj.get("deliverable") or {})
+                deliverable[item["source"]]={"source":"hyperframes","artifact":f"motion/{jid}/final.mp4","job":jid,
+                                             "qc_passed":True,"qc":findings,"at":time.time()}
+                change(p,motion_job=item,deliverable=deliverable,**state,
+                       **finish_auto(p,jid,"done","Vídeo final com abertura HyperFrames aprovado e publicado."))
+            else:
+                out.replace(folder/"final-rejected.mp4")
+                item.update(status="rejected",finished=time.time(),qc=findings)
+                change(p,motion_job=item,**state,
+                       **finish_auto(p,jid,"partial","Vídeo final com HyperFrames reprovado no controle de qualidade: "+" ".join(findings)[:200]))
+
+    app.extensions["cena_motion_finalize"]=finalize
     app.extensions["cena_brand"]=lambda bid: record(brands,bid)
 
     @bp.get("/api/studio/worker")
@@ -369,8 +425,10 @@ def register(app, root, lock, pid_path, load, change, probe, run, csrf):
             with lock:
                 item=job_check(p,jid,lease=True)
                 temp.replace(folder/"motion.mp4")
-                item.update(status="ready",finished=time.time())
-                change(p,motion_job=item,**finish_auto(p,jid,"done","Abertura HyperFrames entregue e validada."))
+                item.update(status="finalizing",delivered=time.time())
+                change(p,motion_job=item)
+                # Joining the opening with the rest of the video is FFmpeg work: it goes through the render queue.
+                app.extensions["cena_tasks"].put((p,"motion:"+jid))
         finally:
             temp.unlink(missing_ok=True)
         return jsonify(item)
@@ -387,7 +445,8 @@ def register(app, root, lock, pid_path, load, change, probe, run, csrf):
     @bp.get("/api/studio/jobs/<pid>/<jid>/video")
     def video(pid,jid):
         p=pid_path(pid)
-        with lock: job_check(p,jid,("ready",))
-        return send_from_directory(p/"motion"/jid,"motion.mp4",conditional=True)
+        with lock: job_check(p,jid,("ready","finalizing","rejected"))
+        name="final.mp4" if (p/"motion"/jid/"final.mp4").is_file() else "motion.mp4"
+        return send_from_directory(p/"motion"/jid,name,conditional=True)
 
     app.register_blueprint(bp)

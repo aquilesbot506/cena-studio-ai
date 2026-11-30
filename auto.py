@@ -91,6 +91,10 @@ class Run:
         self.save()
 
 
+def load_obj(p):
+    return json.loads((p / "project.json").read_text(encoding="utf-8"))
+
+
 def frame_metrics(run, path, t):
     """Measured luminance mean, contrast (std) and mean saturation (0-100) of one downscaled frame."""
     raw = run(["ffmpeg", "-nostdin", "-v", "error", "-threads", "1", "-ss", str(t), "-i", str(path), "-frames:v", "1",
@@ -375,7 +379,8 @@ def run_auto(app, root, p, project, media, ctx):
         ok, findings = qc(candidate, plan["duracao"], (w, h), goal)
         if ok:
             candidate.replace(p / f"{target}.mp4")
-            change(p, **{target + "_available": True, target + "_candidate": False})
+            dl = dict(load_obj(p).get("deliverable") or {}); dl.pop(target, None)
+            change(p, deliverable=dl, **{target + "_available": True, target + "_candidate": False, target + "_overlay": overlay})
             tracker.finish("reviewer", "done", "Aprovado e publicado. " + " ".join(findings), {"ok": True, "achados": findings})
         else:
             change(p, **{target + "_candidate": True})
