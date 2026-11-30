@@ -8,7 +8,7 @@ Atualizado: 2026-11-30 (sessão de retomada, Claude)
 - **main (estável):** 0.5.1 — commit `7894f87`. Rollback de emergência: `git checkout main && docker compose up -d --build`.
 - **dev/v0.6.0:** `4b94b3c` (Creative Engine) + `6e31575` (interface nova). Auditada pelo ChatGPT: 4 P0.
 - **dev/v0.6.1 (atual):** `12ecca1` — aplica os 4 P0 e as melhorias da auditoria (gramática de direção, análise de planos, manifesto em quadros, montagem em blocos, tipografia por largura real). Publicada no GitHub (origin em dia).
-- **Servidor:** checkout em `dev/v0.6.1`, mas o container `cena-studio-ai-studio-1` ainda roda a imagem **0.6.0** (criada 2026-11-30 03:29 UTC, antes do commit 12ecca1). Implantação da 0.6.1 pendente.
+- **Servidor:** 0.6.1 implantada em 2026-11-30 14:01 UTC (`docker compose up -d --build`), container healthy, worker HyperFrames (unidade systemd de usuário `cena-motion-worker`) ativo. Backup antes da troca: `/mnt/cena-arquivos/backups/cena-studio-ai/studio_data-pre-v0.6.1-20261130-1400.tar.gz` (1,07 GB, gzip ok, modo 600, feito com o Studio parado). Dois arquivos `*.incomplete` da mesma pasta são tentativas abortadas (ignorar).
 
 ## Objetivo da etapa atual
 Homologar a v0.6.1 (Creative Engine Optimization): testes na imagem de produção, benchmark 30/60 cortes em 1080x1920, implantação, novo render real, auditoria do ChatGPT. Sem merge na main antes da aprovação.
@@ -39,14 +39,23 @@ Homologar a v0.6.1 (Creative Engine Optimization): testes na imagem de produçã
   - 60 cortes: 339,0 s; pico cgroup 1088 MB; 13 passadas, máx. 6 entradas; 1800/1800 quadros = manifesto; 28 MB intermediários.
   - Conclusão: memória praticamente constante com o número de cortes (blocos), tempo linear (~5,6 s por corte em 1080x1920 no Xeon). Host com load ~4/8 durante o teste, demais serviços normais.
 
+- Smoke pós-implantação na imagem 0.6.1: 120/120 OK (7 min 12 s).
+
+## Render real 0.6.1 (comparação, fora do estado do app)
+`tests/compare_render.py` remonta o plano persistido do Test 01 (11 cortes, IA+Vision da 0.6.0) com análise de planos, música e direção da 0.6.1, exportação 1080x1920:
+- 900/900 quadros = manifesto, 30,000 s; render 212 s, análise de planos 54 s, música 1,7 s (170,3 BPM, confiança 0,85 → beat sync usado).
+- Transições: 8 cortes secos, 2 dissolves, 1 fadeblack no respiro. 7 planos com movimento original ficaram sem movimento digital.
+- **Achado artístico:** papéis = gancho, contexto, CLÍMAX (3º corte), 6× desenvolvimento, respiro, encerramento → clímax cedo demais, sem crescendo nem valorização técnica. Corrigir em `direction.assign_roles` (v0.6.2).
+- Arquivos para avaliação humana no Mac: `~/Movies/CENA-Studio-Homologacao/` (0.6.1 1080x1920 e a prévia 0.6.0 540x960). No servidor: `~/cena-test-logs/compare-test01/`.
+
 ## Pendências
-1. Backup dos dados → `docker compose up -d --build` (0.6.1) → health + smoke na imagem nova.
-2. Novo render real (mesmos clipes do Test 01) para comparar 0.6.0 × 0.6.1.
+1. Avaliação humana do usuário (0.6.0 × 0.6.1).
+2. Corrigir a curva narrativa (clímax no último terço, crescendo, valorização técnica) — início da v0.6.2.
 3. Informar o ChatGPT (conversa "Criar app edição audiovisual") e pedir auditoria da 0.6.1.
 4. Tag v0.5.1: publicação pelo usuário (proxy bloqueia push de tags).
 
 ## Processos ativos
-- Nenhum render do Studio em andamento no início desta sessão.
+- Nenhum render em andamento (14:15 UTC).
 - Logs de teste: `~/cena-test-logs/` no servidor.
 
 ## Último parecer do ChatGPT
@@ -61,4 +70,4 @@ Auditoria estática da 0.6.0: manter em homologação, corrigir P0-01..04, avali
 - Dados: /mnt/cena-arquivos/cena-studio-ai/data (backups em /mnt/cena-arquivos/backups/cena-studio-ai/). Nunca apagar originais, backups ou o volume antigo sem autorização.
 
 ## Próxima ação exata
-Backup dos dados → rebuild do container na 0.6.1 → health/smoke → novo render real → mensagem ao ChatGPT.
+Enviar ao ChatGPT o relatório da 0.6.1 (benchmark, implantação, render real, achado do clímax) e pedir auditoria; depois corrigir `assign_roles`.
