@@ -296,9 +296,20 @@ def register(app, root, lock, pid_path, load, change, probe, run, csrf):
         item=load(p).get("motion_job",{})
         if item.get("id")!=jid or item.get("status")!="preparing": return
         folder=p/"motion"/jid
-        run(["ffmpeg","-nostdin","-v","error","-y","-threads","1","-i",str(folder/"base.mp4"),"-t",str(item["duration"]),
-             "-c:v","libx264","-preset","veryfast","-crf","16","-pix_fmt","yuv420p","-r","30",
-             "-c:a","aac","-ar","48000","-ac","2","-threads","1",str(folder/"footage.mp4")],120)
+        try:
+            run(["ffmpeg","-nostdin","-v","error","-y","-threads","1","-i",str(folder/"base.mp4"),"-t",str(item["duration"]),
+                 "-c:v","libx264","-preset","veryfast","-crf","16","-pix_fmt","yuv420p","-r","30",
+                 "-c:a","aac","-ar","48000","-ac","2","-threads","1",str(folder/"footage.mp4")],120)
+        except Exception as e:
+            import executor
+            with lock:
+                item=load(p).get("motion_job",{})
+                if item.get("id")==jid and item.get("status")=="preparing":
+                    if executor.cancelled(): item.update(status="cancelled",note="Preparação da abertura cancelada.")
+                    else: item.update(status="error",error="Falha ao preparar a abertura: "+str(e)[-300:])
+                    change(p,motion_job=item,**finish_auto(p,jid,"partial" if executor.cancelled() else "motion_failed",
+                                                          "Abertura HyperFrames não preparada."))
+            raise
         with lock:
             item=load(p).get("motion_job",{})
             if item.get("id")==jid and item.get("status")=="preparing":
@@ -344,8 +355,8 @@ def register(app, root, lock, pid_path, load, change, probe, run, csrf):
     def _publish(p,jid,out,folder,full,w,h):
         from auto import qc
         ok,findings=qc(out,full,(w,h))
-        import executor; executor.check()  # never publish after a cancel
-        with lock:
+        import executor
+        with executor.promoting(), lock:  # never publish after a cancel; ordered against request_cancel
             obj=load(p); item=obj.get("motion_job",{})
             if item.get("id")!=jid: out.unlink(missing_ok=True); return
             state={"status":"preview_ready" if item["source"]=="preview" else "ready","progress":100}

@@ -392,11 +392,11 @@ def run_auto(app, root, p, project, media, ctx):
         tracker.start("reviewer")
         candidate = p / f"{target}-candidate.mp4"
         ok, findings = qc(candidate, plan["duracao"], (w, h), goal)
-        executor.check()  # never publish after a cancel
         if ok:
-            candidate.replace(p / f"{target}.mp4")
-            dl = dict(load_obj(p).get("deliverable") or {}); dl.pop(target, None)
-            change(p, deliverable=dl, **{target + "_available": True, target + "_candidate": False, target + "_overlay": overlay})
+            with executor.promoting():  # never publish after a cancel; ordered against request_cancel
+                candidate.replace(p / f"{target}.mp4")
+                dl = dict(load_obj(p).get("deliverable") or {}); dl.pop(target, None)
+                change(p, deliverable=dl, **{target + "_available": True, target + "_candidate": False, target + "_overlay": overlay})
             tracker.finish("reviewer", "done", "Aprovado e publicado. " + " ".join(findings), {"ok": True, "achados": findings})
         else:
             change(p, **{target + "_candidate": True})

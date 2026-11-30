@@ -128,7 +128,9 @@ subprocess.run(["ffmpeg", "-v", "error", "-y", "-i", str(mdir / "base.mp4"), "-t
 obj["motion_job"] = {"id": jid, "status": "finalizing", "source": "export", "width": 1920, "height": 1080, "duration": 4.0,
                      "full_duration": 40.0, "created": time.time(), "title": "x", "style": "minimal"}
 pj.write_text(json.dumps(obj))
-# --- and an automatic run queued in SQLite while the Studio is down.
+# --- A01: a second project-less scenario is not possible here, so chain it: after the finalization below,
+#     an opening left in "preparing" without its queue task must be re-queued and become claimable.
+
 from taskqueue import TaskQueue
 obj2_id = pid  # same project: the auto task runs after the finalization (queue order)
 port3 = free_port()
@@ -140,6 +142,24 @@ for _ in range(1500):
 check("finalização órfã reenfileirada e publicada após reinício", o["motion_job"]["status"] == "ready"
       and (o.get("deliverable") or {}).get("export", {}).get("job") == jid, (o["motion_job"].get("status"), o.get("deliverable")))
 proc3.terminate(); proc3.wait()
+o = json.loads(pj.read_text())
+jid2 = "b" * 32
+mdir2 = DATA / pid / "motion" / jid2; mdir2.mkdir(parents=True)
+os.link(DATA / pid / "export.mp4", mdir2 / "base.mp4")
+(mdir2 / "index.html").write_text("<html></html>")
+o["motion_job"] = {"id": jid2, "status": "preparing", "source": "export", "width": 1920, "height": 1080, "duration": 4.0,
+                   "full_duration": 40.0, "created": time.time(), "title": "y", "style": "minimal"}
+pj.write_text(json.dumps(o))
+port35 = free_port()
+proc35 = start(port35)
+for _ in range(600):
+    o = json.loads(pj.read_text())
+    if o["motion_job"]["status"] != "preparing": break
+    time.sleep(0.2)
+check("abertura em 'preparing' sem tarefa é reenfileirada e fica disponível (A01)", o["motion_job"]["status"] == "queued"
+      and (mdir2 / "footage.mp4").is_file(), o["motion_job"]["status"])
+proc35.terminate(); proc35.wait()
+o["motion_job"]["status"] = "cancelled"; pj.write_text(json.dumps(o))
 TaskQueue(DATA / "_studio" / "queue.db").put((DATA / pid, "auto"))
 o = json.loads(pj.read_text()); o["status"] = "queued"; o["auto_request"] = {"mode": "cinematic", "render": "preview"}; pj.write_text(json.dumps(o))
 port4 = free_port()

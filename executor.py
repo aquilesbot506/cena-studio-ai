@@ -5,6 +5,7 @@ the HyperFrames opening) goes through `run()`/`run_capture()`, so cancelling a t
 and no stage can complete after a cancel. State is protected by a lock.
 """
 import subprocess
+from contextlib import contextmanager
 import threading
 
 _LOCK = threading.Lock()
@@ -51,13 +52,25 @@ def request_cancel(project):
     return True
 
 
+@contextmanager
+def promoting():
+    """Critical section shared with request_cancel(): publishing a result and cancelling are strictly ordered.
+    Either the cancel comes first (Cancelled is raised, nothing is published) or the publication completes first."""
+    with _LOCK:
+        if _mine() and _STATE["cancel"]: raise Cancelled("Cancelado pelo usuário")
+        yield
+
+
 def run_capture(args, timeout=1800):
     """Run a command; returns (returncode, stdout, stderr). Cancellable when called from the render worker."""
     check()
     proc = subprocess.Popen(args, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
     mine = _mine()
     if mine:
-        with _LOCK: _STATE["proc"] = proc
+        with _LOCK:
+            _STATE["proc"] = proc
+            late = _STATE["cancel"]  # a cancel that arrived between check() and registration (A02)
+        if late: proc.terminate()
     try:
         out, err = proc.communicate(timeout=timeout)
     except subprocess.TimeoutExpired:

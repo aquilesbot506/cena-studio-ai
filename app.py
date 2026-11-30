@@ -334,8 +334,8 @@ def cancel(pid):
         with LOCK:
             obj=load(p); extra={}
             job=obj.get("motion_job") or {}
-            if any(m=="motion:"+str(job.get("id")) for m in removed_modes) and job.get("status")=="finalizing":
-                job.update(status="cancelled",note="Junção da abertura cancelada."); extra["motion_job"]=job
+            if any(m in ("motion:"+str(job.get("id")),"motion-prep:"+str(job.get("id"))) for m in removed_modes) and job.get("status") in ("finalizing","preparing"):
+                job.update(status="cancelled",note="Abertura cancelada."); extra["motion_job"]=job
             if obj.get("pending_motion"): extra["pending_motion"]=None
             change(p,status="planned" if obj.get("plan") else "uploaded",progress=0,warning="Processamento cancelado.",**extra)
     if not (running or removed): abort(409,"Nada em processamento neste projeto")
@@ -392,6 +392,12 @@ def reconcile():
         try:
             obj=load(folder); pending=TASKS.pending_for(folder); extra={}
             job=obj.get("motion_job") or {}
+            if job.get("status")=="preparing" and "motion-prep:"+job["id"] not in pending:
+                # Crash between writing the job and queueing its preparation (A01).
+                if (folder/"motion"/job["id"]/"base.mp4").is_file():
+                    TASKS.put((folder,"motion-prep:"+job["id"])); pending.append("motion-prep:"+job["id"])
+                else:
+                    job.update(status="error",error="Preparação da abertura interrompida sem snapshot."); extra["motion_job"]=job
             if job.get("status")=="finalizing" and "motion:"+job["id"] not in pending:
                 if (folder/"motion"/job["id"]/"motion.mp4").is_file():
                     TASKS.put((folder,"motion:"+job["id"])); pending.append("motion:"+job["id"])

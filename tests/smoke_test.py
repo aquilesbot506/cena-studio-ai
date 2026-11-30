@@ -552,6 +552,31 @@ obj = wait(pc); _auto2.qc = real_qc
 check("cancelar durante o Reviewer não publica", r.status_code == 200 and obj["auto_run"]["status"] == "cancelled"
       and (DATA / pc / "export.mp4").stat().st_mtime_ns == stamp, (obj["auto_run"]["status"], obj["status"]))
 
+# A02: a cancel arriving between check() and the subprocess registration must still stop the process.
+import executor as _ex
+def _late_cancel():
+    _ex.begin("late-cancel-test")
+    real_check = _ex.check
+    _ex.check = lambda: None
+    with _ex._LOCK: _ex._STATE["cancel"] = True   # cancel lands before the process is registered
+    t = time.time()
+    try: _ex.run_capture(["sleep", "5"])
+    except Exception: pass
+    _ex.check = real_check
+    _late_cancel.elapsed = time.time() - t
+    _ex.end()
+th = threading.Thread(target=_late_cancel, name=_ex.WORKER_THREAD); th.start(); th.join()
+check("cancelamento entre check() e registro do processo interrompe o processo", _late_cancel.elapsed < 2, round(_late_cancel.elapsed, 2))
+def _promote_after_cancel():
+    _ex.begin("promote-test")
+    with _ex._LOCK: _ex._STATE["cancel"] = True
+    try:
+        with _ex.promoting(): _promote_after_cancel.published = True
+    except _ex.Cancelled: _promote_after_cancel.published = False
+    _ex.end()
+th = threading.Thread(target=_promote_after_cancel, name=_ex.WORKER_THREAD); th.start(); th.join()
+check("promoção depois de cancelar não publica", _promote_after_cancel.published is False)
+
 server.shutdown()
 print()
 print(f"{'OK' if not FAILED else 'FALHAS: ' + ', '.join(FAILED)}  ·  dados em {DATA}")
