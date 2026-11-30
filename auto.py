@@ -466,14 +466,18 @@ def run_auto(app, root, p, project, media, ctx):
         # ---- Sound
         tracker.start("sound")
         pool = [x for x in catalog(root) if SFX_WORDS.search(x["name"])]
-        effects, t = [], 0.0
+        effects = []
         limit = 4 if music_info else 12  # with a soundtrack, effects only accent the big transitions
-        for i, c in enumerate(cuts[:-1]):
-            t += c["duracao"]
-            big = c.get("transicao") not in ("cut", None)
+        # SFX are placed on the timeline resolved in frames (the same one the render uses), each bound to its cut
+        # boundary so the mix re-derives the time from the rendered manifest (sound.resolve_effects).
+        resolved = engine.resolve(cuts, media)
+        for i, rc in enumerate(resolved["cortes"][:-1]):
+            big = rc["transicao"] != "cut"
             if pool and len(effects) < limit and (big or (not music_info and (i + 1) % mode["sfx_every"] == 0)):
                 fx = pool[len(effects) % len(pool)]
-                effects.append({"kit": fx["kit"], "entry": fx["entry"], "time": round(max(0, t - 0.2), 3), "volume": 0.28 if music_info else 0.32})
+                t = (rc["start_frame"] + rc["frames"]) / resolved["fps"]
+                effects.append({"kit": fx["kit"], "entry": fx["entry"], "time": round(max(0, t - 0.2), 3),
+                                "volume": 0.28 if music_info else 0.32, "cut": i, "needs_transition": big})
         sound_text = {"effects": effects, "text_enabled": texts > 0, "style": mode["text_style"], "color": color}
         if project.get("plan"):
             # Preserve the previous plan and settings; the automatic run never discards a user's edit.

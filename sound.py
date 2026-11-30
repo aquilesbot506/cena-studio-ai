@@ -87,9 +87,32 @@ def scene_text_filter(project,cut,index,w,h,work):
             f"expansion=none:fontcolor=white:fontsize={size}:x={x}:y={y}:"
             f"box=1:boxcolor=0x{color[1:]}@0.78:boxborderw={max(4,w//80)}:alpha='{a}'")
 
+def resolve_effects(effects,manifest):
+    """SFX bound to a cut boundary ('cut': i, set by the automatic Sound Designer) follow the timeline that was
+    actually rendered (render manifest, integer frames); one that accented a transition the resolver dropped
+    is removed. Effects placed by hand keep their time. Without a manifest the times are used as they are."""
+    if not manifest: return list(effects)
+    fps=manifest["fps"]; cortes=manifest["cortes"]; total=manifest["frames"]/fps
+    out=[]
+    for e in effects:
+        if "cut" in e:
+            i=e["cut"]
+            if not isinstance(i,int) or not 0<=i<len(cortes)-1: continue
+            c=cortes[i]
+            if e.get("needs_transition") and c["transicao"]=="cut": continue
+            e={**e,"time":round(max(0.0,(c["start_frame"]+c["frames"])/fps-0.2),3)}
+        if e["time"]<total: out.append(e)
+    return out
+
 def mix_effects(root,project,plan,base,work,run,threads):
     settings=project.get("sound_text",{})
-    effects=[e for e in settings.get("effects",[]) if e["time"]<plan["duracao"]]
+    man=plan.get("manifest")
+    effects=resolve_effects(settings.get("effects",[]),man) if man else [e for e in settings.get("effects",[]) if e["time"]<plan["duracao"]]
+    if man is not None:
+        # The manifest also records the audio events, so UI, Reviewer and mix read the same timeline.
+        man["audio"]=[{k:e[k] for k in ("kit","entry","time","volume","cut") if k in e} for e in effects]
+        try: (work/"render_manifest.json").write_text(json.dumps(man,ensure_ascii=False,indent=1),encoding="utf-8")
+        except OSError: pass
     if not effects: return base
     args=["ffmpeg","-nostdin","-v","error","-y","-i",str(base)]
     filters=["[0:a]aresample=48000,volume=0.85[a0]"]

@@ -175,6 +175,20 @@ pair2 = [{"arquivo": "a", "inicio": 0.0, "duracao": 2.2}, {"arquivo": "a", "inic
 snapped2 = music.soft_snap(pair2, [2.0, 4.0, 6.0], mshort)
 check("soft snap ainda alinha quando há material", abs(snapped2[0]["duracao"] - 2.0) < 1e-6 and abs(sum(c["duracao"] for c in snapped2) - 6.2) < 1e-6, snapped2)
 
+# ---------------------------------------------------------------- SFX follow the rendered manifest (architect audit A02)
+import sound  # noqa: E402
+man_sfx = {"fps": 30, "frames": 180, "cortes": [
+    {"start_frame": 0, "frames": 61, "transicao": "dissolve"},
+    {"start_frame": 61, "frames": 59, "transicao": "cut"},        # the resolver dropped this transition
+    {"start_frame": 120, "frames": 60, "transicao": "cut"}]}
+fx_in = [{"kit": "k", "entry": "a.wav", "time": 1.8, "volume": 0.3, "cut": 0, "needs_transition": True},
+         {"kit": "k", "entry": "b.wav", "time": 3.8, "volume": 0.3, "cut": 1, "needs_transition": True},
+         {"kit": "k", "entry": "c.wav", "time": 5.5, "volume": 0.3}]
+fx_out = sound.resolve_effects(fx_in, man_sfx)
+check("SFX reposicionado pela fronteira real em quadros", fx_out[0]["time"] == round(61 / 30 - 0.2, 3), fx_out)
+check("SFX de transição eliminada pelo resolve é removido", all(x["entry"] != "b.wav" for x in fx_out), fx_out)
+check("SFX manual mantém o tempo escolhido", any(x["entry"] == "c.wav" and x["time"] == 5.5 for x in fx_out), fx_out)
+
 # ---------------------------------------------------------------- resolve (frames)
 m60 = [{"id": "s", "duration": 5.0, "fps": 60, "width": 1920, "height": 1080, "audio": True}]
 man = engine.resolve([{"arquivo": "s", "inicio": 3.0, "duracao": 1.5, "velocidade": 0.5, "transicao": "dissolve", "dur_transicao": 0.6},
