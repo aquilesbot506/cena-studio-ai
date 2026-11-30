@@ -18,6 +18,9 @@ O arquivo `compose.omniroute.yaml` conecta o container `studio` à rede Docker d
 
 Se a rede do OmniRoute for a rede padrão do compose dele (ex.: `omniroute_default`), ela só existe enquanto o projeto OmniRoute existir — o Studio falha ao subir com mensagem clara se ela sumir.
 
+## Dados no disco de 1 TB
+`compose.storage.yaml` troca o volume Docker por `/mnt/cena-arquivos/cena-studio-ai/data` (bind, sem criar o diretório se o disco não estiver montado). Ativo no servidor desde 2026-11-29; o volume antigo `cena-studio-ai_studio_data` foi mantido como cópia até confirmação do usuário. Backups em `/mnt/cena-arquivos/cena-studio-ai/backups/`.
+
 ## Worker HyperFrames permanente (systemd de usuário)
 No servidor, como usuário `cena`: `bash deploy/install-worker.sh`. O script verifica CLI, Node (inclusive via nvm) e GSAP, pede a senha do Studio sem exibi-la, grava `~/.config/cena-studio/worker.env` (600), instala e inicia a unidade. Detalhes no cabeçalho de `deploy/cena-motion-worker.service`. Roda como usuário `cena`, com `Nice=10`, `CPUQuota=150%` e `MemoryMax=4G` para não disputar com os outros serviços da CENA. A senha fica em `~/.config/cena-studio/worker.env` (chmod 600), nunca no repositório. O worker reporta presença a cada consulta (~5 s); /system mostra Online/Offline.
 

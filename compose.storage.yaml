@@ -1,0 +1,16 @@
+# Optional override: keep Studio data on a dedicated disk instead of the Docker volume.
+# The host directory must already exist and be owned by UID 10001 (the container user).
+# create_host_path: false → if the disk is not mounted at boot, the container fails to start
+# instead of silently writing to the root filesystem.
+#
+# Enable in .env:
+#   COMPOSE_FILE=compose.yaml:compose.storage.yaml
+#   STUDIO_DATA_DIR=/mnt/cena-arquivos/cena-studio-ai/data
+services:
+  studio:
+    volumes:
+      - type: bind
+        source: ${STUDIO_DATA_DIR:?Defina STUDIO_DATA_DIR no .env}
+        target: /data
+        bind:
+          create_host_path: false
