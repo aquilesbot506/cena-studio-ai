@@ -38,6 +38,7 @@ Atualizado: 2026-11-29 · Responsável nesta sessão: Claude (agente de desenvol
 - Abertura HyperFrames real sobre a prévia de "Teste 02" (30 s, 540x960): 7 min 52 s, pico de 2,5 GB no worker (limite 4 GB), load do host < 2,2; resultado aceito pela validação (áudio + decodificação completa). Visual conferido: linha vermelha, título e subtítulo animados.
 - Achado de desempenho: o HyperFrames processa o vídeo inteiro em modo "layered composite" (~1,9 quadro/s) embora a animação dure 3,5 s. Proposta 0.5.1: renderizar no HyperFrames só a janela da abertura e concatenar o restante com FFmpeg (estimativa: ~8x mais rápido, memória menor).
 - Achado visual: no fluxo manual do Motion Studio, a prévia FFmpeg com título básico + abertura HyperFrames gera título duplicado. No modo automático com marca já é evitado. Corrigir no 0.5.1 (Motion Studio deve usar base sem sobreposição).
+- Migração de armazenamento (autorizada pelo usuário) em 2026-11-30 00:38 UTC: Studio e worker parados, backup `studio_data-pre-migracao-20261130-0037.tar.gz` (557 MB) e `.env` copiados; cópia para /mnt/cena-arquivos/cena-studio-ai/data verificada por SHA-256 (48 arquivos, 600 MB, idênticos, UID 10001); `.env` recebeu COMPOSE_FILE e STUDIO_DATA_DIR. Validado pela interface: 2 projetos, prévias e aberturas Motion acessíveis, 1 marca, 3 kits, 65 SFX, OmniRoute 794 ms, worker online, 923 GB livres. Volume antigo `cena-studio-ai_studio_data` mantido até confirmação do usuário (não excluir sem autorização).
 - Divergência registrada: o projeto não é bloqueado em `awaiting_motion` (worker offline travaria o projeto); nova execução marca a anterior como `superseded`.
 
 ## Revisão do ChatGPT (arquiteto) — 2026-11-29
@@ -45,7 +46,7 @@ Aprovou conceitualmente 0.4.1 e 0.5.0 condicionado a testes reais. Aplicado: tra
 
 ## Pendências (bloqueios)
 2. Checklist do arquiteto ainda aberto: render Commercial e Social reais, exportação final, abertura HyperFrames automática com marca, teste de recuperação após interrupção, validar NoNewPrivileges com o Chrome do HyperFrames, validar Low Light Recovery com filmagens reais escuras.
-3. Volume no disco raiz (32 GB livres). Migrar `studio_data` para /mnt/cena-arquivos requer autorização (mudança de infraestrutura).
+3. Após o usuário confirmar que tudo abre normalmente, o volume antigo pode ser removido (requer autorização explícita).
 4. Rede do OmniRoute: ligação atual sobrevive a rebuilds/reinícios, não a recriação do container OmniRoute (criado por `docker run`). Definitivo exige alterar o comando de criação do OmniRoute — pedir autorização.
 5. Localizar EDIT-IA-PRO.zip / Archive(1).zip / Archive 2.zip e checar licenças antes de importar SFX/fontes (pasta ~/EDIT-IA-PRO existe no Mac).
 
