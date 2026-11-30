@@ -316,7 +316,15 @@ def register(app, root, lock, pid_path, load, change, probe, run, csrf):
             if item.get("id")!=jid: out.unlink(missing_ok=True); return
             state={"status":"preview_ready" if item["source"]=="preview" else "ready","progress":100}
             if not obj.get(item["source"]+"_available"): state={"status":"planned","progress":100}
-            if ok:
+            current=p/(item["source"]+".mp4")
+            stale=not (current.is_file() and os.path.samefile(current,folder/"base.mp4"))
+            if ok and stale:
+                # The FFmpeg version changed while the opening was being made: keep the result, publish nothing.
+                out.replace(folder/"final.mp4")
+                item.update(status="ready",finished=time.time(),qc=findings,stale=True)
+                change(p,motion_job=item,**state,
+                       **finish_auto(p,jid,"partial","Abertura concluída sobre uma versão anterior do vídeo; não publicada."))
+            elif ok:
                 out.replace(folder/"final.mp4")
                 item.update(status="ready",finished=time.time(),qc=findings)
                 deliverable=dict(obj.get("deliverable") or {})

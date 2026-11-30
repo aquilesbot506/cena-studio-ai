@@ -1,8 +1,11 @@
 # Roadmap CENA Studio AI
 
-Ordem atual (a partir de 0.4.x):
+Ordem atual (a partir de 0.4.x; revisada com o arquiteto):
 - 0.4.1 — Estabilidade, diagnóstico e infraestrutura (implementado; validação no servidor pendente).
 - 0.5.0 — Automatic Creative Editing (implementado; validação no servidor pendente). Próximos incrementos: CENA VFX, Reviewer por IA, legendas sincronizadas por transcrição, trilha automática, workers externos.
+- 0.5.1 — Production Stability (implementado).
+- 0.5.2 — Music Intelligence & Beat Sync.
+- 0.5.3 — Speech Intelligence & Captions (whisper.cpp sem AVX ou Faster-Whisper existente; benchmark antes).
 - 0.6.0 — Reference Studio.
 - 0.7.0 — Professional Timeline.
 - 0.8.0 — VFX Studio (máscaras, tracking).

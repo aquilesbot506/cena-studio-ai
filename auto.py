@@ -22,6 +22,7 @@ Not yet implemented (roadmap): VFX/masks/tracking, word-level captions.
 """
 import json
 import math
+import os
 import re
 import subprocess
 import time
@@ -117,45 +118,49 @@ def ai_available(model):
     return bool(os.getenv("AI_BASE_URL", "").strip() and model)
 
 
+MIN_DURATION_RATIO = float(os.getenv("QC_MIN_DURATION_RATIO", "0.8"))
+
+
 def qc(path, expected_duration, expected_size, goal=None):
-    """Reviewer checks on the rendered file. Returns (ok, list of findings)."""
+    """Reviewer checks on the rendered file. Returns (ok, findings). Findings start with "Falha:" (blocks
+    publication) or "Alerta:" (informative, does not block)."""
     findings, ok = [], True
     pr = subprocess.run(["ffprobe", "-v", "error", "-show_entries", "format=duration:stream=codec_type,codec_name,width,height",
                          "-of", "json", str(path)], capture_output=True, timeout=60)
-    if pr.returncode: return False, ["ffprobe não conseguiu ler o arquivo."]
+    if pr.returncode: return False, ["Falha: ffprobe não conseguiu ler o arquivo."]
     info = json.loads(pr.stdout or b"{}")
     streams = info.get("streams", [])
     v = next((s for s in streams if s.get("codec_type") == "video"), None)
     dur = float(info.get("format", {}).get("duration", 0) or 0)
-    if not v: return False, ["Arquivo sem vídeo."]
-    if v.get("codec_name") != "h264": ok = False; findings.append(f"Codec de vídeo inesperado ({v.get('codec_name')}).")
+    if not v: return False, ["Falha: arquivo sem vídeo."]
+    if v.get("codec_name") != "h264": ok = False; findings.append(f"Falha: codec de vídeo inesperado ({v.get('codec_name')}).")
     if (v["width"], v["height"]) != expected_size:
-        ok = False; findings.append(f"Resolução {v['width']}x{v['height']} difere de {expected_size[0]}x{expected_size[1]}.")
+        ok = False; findings.append(f"Falha: resolução {v['width']}x{v['height']} difere de {expected_size[0]}x{expected_size[1]}.")
     if abs(dur - expected_duration) > 0.75:
-        ok = False; findings.append(f"Duração {dur:.2f}s difere do plano ({expected_duration:.2f}s).")
-    if goal and dur < goal * 0.8:
-        ok = False; findings.append(f"Duração {dur:.1f}s bem abaixo do pedido ({goal}s): filmagem insuficiente ou plano curto.")
+        ok = False; findings.append(f"Falha: duração {dur:.2f}s difere do plano ({expected_duration:.2f}s).")
+    if goal and dur < goal * MIN_DURATION_RATIO:
+        ok = False; findings.append(f"Falha: duração {dur:.1f}s bem abaixo do pedido ({goal}s): filmagem insuficiente ou plano curto.")
     if not any(s.get("codec_type") == "audio" for s in streams):
-        ok = False; findings.append("Sem faixa de áudio.")
+        ok = False; findings.append("Falha: sem faixa de áudio.")
     r = subprocess.run(["ffmpeg", "-nostdin", "-hide_banner", "-xerror", "-threads", "1", "-i", str(path),
                         "-vf", "scale=160:-2,blackdetect=d=0.4:pix_th=0.08,freezedetect=n=0.003:d=2", "-af", "volumedetect", "-f", "null", "-"],
                        capture_output=True, timeout=900)
     log = r.stderr.decode(errors="replace")
     if r.returncode:
-        return False, findings + ["Falha ao decodificar o vídeo completo: " + log.strip().splitlines()[-1][:160] if log.strip() else "Falha ao decodificar o vídeo."]
+        return False, findings + ["Falha: decodificação incompleta: " + log.strip().splitlines()[-1][:160] if log.strip() else "Falha: decodificação incompleta."]
     blacks = re.findall(r"black_start:([\d.]+) black_end:([\d.]+)", log)
     if blacks:
         total = sum(float(b) - float(a) for a, b in blacks)
-        findings.append(f"{len(blacks)} trecho(s) escuro(s)/preto(s), total {total:.1f}s (início em {blacks[0][0]}s).")
+        findings.append(f"Alerta: {len(blacks)} trecho(s) escuro(s)/preto(s), total {total:.1f}s (início em {blacks[0][0]}s).")
     freezes = re.findall(r"freeze_duration: ([\d.]+)", log)
-    if freezes: findings.append(f"{len(freezes)} trecho(s) congelado(s) por mais de 2 s.")
+    if freezes: findings.append(f"Alerta: {len(freezes)} trecho(s) congelado(s) por mais de 2 s.")
     mean = re.search(r"mean_volume:\s*(-?[\d.]+) dB", log)
     peak = re.search(r"max_volume:\s*(-?[\d.]+) dB", log)
     if mean and peak:
         m, pk = float(mean.group(1)), float(peak.group(1))
-        findings.append(f"Áudio: média {m:.1f} dB, pico {pk:.1f} dB.")
-        if pk >= -0.1: findings.append("Pico de áudio no limite (possível clipping).")
-        if m < -40: findings.append("Áudio muito baixo.")
+        findings.append(f"Alerta: áudio com média {m:.1f} dB, pico {pk:.1f} dB.")
+        if pk >= -0.1: findings.append("Alerta: pico de áudio no limite (possível clipping).")
+        if m < -40: findings.append("Alerta: áudio muito baixo.")
     return ok, findings
 
 
@@ -236,12 +241,13 @@ def run_auto(app, root, p, project, media, ctx):
                   "modelo": models["vision"] if observations else "", "avisos": vision_warn}
         if observations:
             # Same report shape as /intelligence, so the observations can be reviewed there.
-            change(p, vision_report={"requested": len(wanted), "sampled": len(wanted), "observed": len(observations),
+            change(p, vision_report={"run_id": tracker.data["id"], "requested": len(wanted), "sampled": cached_hits + (len(frames) if pending else 0), "observed": len(observations),
                                      "clips_total": len(media), "clips_observed": len({o["arquivo"] for o in observations}),
                                      "frames": observations, "vision_model": models["vision"], "director_model": models["director"],
                                      "warnings": vision_warn, "created": time.time(), "source": "auto"})
             tracker.finish("vision", summary=f"{len(observations)} quadro(s) descritos por IA" + (f" ({cached_hits} do cache)" if cached_hits else "") + f"; {len(metrics)} com brilho, contraste e saturação medidos.", output=report)
         else:
+            change(p, vision_report=None)  # a report from an earlier run must not look like this run's analysis
             why = ("sem consentimento para envio de quadros" if not opts.get("consent_vision")
                    else "modelo Vision não configurado" if not ai_available(models["vision"]) else "; ".join(vision_warn) or "sem retorno")
             tracker.finish("vision", "fallback", f"Somente métricas técnicas (brilho, contraste, saturação) de {len(metrics)} quadro(s) ({why}). Sem reconhecimento visual.", report)

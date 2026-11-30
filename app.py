@@ -287,6 +287,11 @@ def submit(pid,mode):
         if mode not in ("plan","vision") and not obj.get("plan"): abort(400,"Gere o roteiro primeiro")
         if mode=="vision" and (request.get_json(silent=True) or {}).get("consent") is not True:
             abort(400,"Autorize o envio de quadros ao provedor de IA")
+        auto_run=obj.get("auto_run") or {}
+        if auto_run.get("status")=="awaiting_motion":
+            # Manual edits supersede a pending automatic run, exactly like a new automatic run does.
+            auto_run.update(status="superseded",awaiting_motion=False)
+            change(p,auto_run=auto_run)
         change(p,status="queued",progress=0,error="")
         TASKS.put((p,mode))
     return {"status":"queued"},202

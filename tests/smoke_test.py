@@ -414,6 +414,39 @@ if r.status_code != 404:
     check("worker real: abertura entregue e validada", obj["motion_job"]["status"] == "ready" and obj["auto_run"]["status"] == "done",
           (obj["motion_job"].get("status"), obj["auto_run"]["status"], logs))
     http.shutdown()
+    HDR["X-Studio-CSRF"] = studio.TOKEN  # the worker test rotated the token
+
+    # Retention: only unreferenced generated files go; current/delivered artifacts and originals stay.
+    before_orig = sorted(x.name for x in (DATA / pid6 / "originals").iterdir())
+    prev = client.get("/api/system/cleanup", headers=AUTH).get_json()
+    check("limpeza encontra arquivos gerados sem uso", prev["items"] > 0, prev)
+    r = client.post("/api/system/cleanup", headers=HDR).get_json()
+    obj = client.get(f"/api/creative/{pid6}", headers=AUTH).get_json()
+    check("limpeza preserva abertura atual, entrega e originais",
+          (DATA / pid6 / "motion" / obj["motion_job"]["id"] / "final.mp4").is_file()
+          and client.get(f"/api/projects/{pid6}/media/preview", headers=AUTH).status_code == 200
+          and sorted(x.name for x in (DATA / pid6 / "originals").iterdir()) == before_orig
+          and client.get("/api/system/cleanup", headers=AUTH).get_json()["items"] == 0, (r, obj["motion_job"]["id"]))
+    # A new FFmpeg version of the preview retires the old delivered final (no stale opening on a new edit).
+    client.post(f"/api/projects/{pid6}/preview", headers=HDR)
+    obj = wait(pid6, 400)
+    check("nova prévia FFmpeg aposenta a entrega anterior", "preview" not in (obj.get("deliverable") or {}), obj.get("deliverable"))
+    # Opening made over an outdated base: the preview is re-rendered while the worker holds the job.
+    r = client.post("/api/studio/jobs", headers=HDR, json={"project": pid6, "source": "preview", "title": "Versão antiga"})
+    j = client.post("/api/studio/claim", headers=HDR).get_json()
+    check("job da abertura reservado", j and j["project"] == pid6, j)
+    client.post(f"/api/projects/{pid6}/preview", headers=HDR)          # waits for the motion slot (gate)
+    time.sleep(1)
+    check("re-render espera o worker liberar o processador", client.get(f"/api/creative/{pid6}", headers=AUTH).get_json()["status"] == "queued")
+    foot = (DATA / pid6 / "motion" / j["id"] / "footage.mp4").read_bytes()
+    r = client.post(f"/api/studio/jobs/{pid6}/{j['id']}/result", headers={**HDR, "X-Lease-Token": j["lease_token"], "Content-Type": "application/octet-stream"}, data=foot)
+    check("resultado aceito (abertura entregue)", r.status_code == 200, r.data[:200])
+    for _ in range(600):
+        obj = client.get(f"/api/creative/{pid6}", headers=AUTH).get_json()
+        if obj["motion_job"]["status"] != "finalizing" and obj["status"] not in ("queued", "rendering", "analyzing"): break
+        time.sleep(0.2)
+    check("abertura sobre versão anterior não é publicada", obj["motion_job"].get("stale") is True and "preview" not in (obj.get("deliverable") or {}),
+          (obj["motion_job"].get("status"), obj["motion_job"].get("stale"), obj.get("deliverable")))
 
 server.shutdown()
 print()

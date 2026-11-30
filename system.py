@@ -97,4 +97,20 @@ def register(app, root, tasks, settings_fn, gateway_fn):
             "motion_worker": {"last_seen_s": hb_age, "online": hb_age is not None and hb_age < 45, "job": beat.get("job")},
         })
 
+    @bp.get("/api/system/cleanup")
+    def cleanup_preview():
+        import cleanup
+        items = cleanup.plan(root)
+        by = {}
+        for _, size, why in items:
+            n, b = by.get(why, (0, 0)); by[why] = (n + 1, b + size)
+        return jsonify({"items": len(items), "bytes": sum(x[1] for x in items),
+                        "reasons": [{"motivo": k, "itens": v[0], "bytes": v[1]} for k, v in by.items()]})
+
+    @bp.post("/api/system/cleanup")
+    def cleanup_run():
+        import cleanup
+        removed, freed = cleanup.run(root)
+        return jsonify({"removed": removed, "bytes": freed})
+
     app.register_blueprint(bp)

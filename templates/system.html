@@ -25,6 +25,7 @@ const aiRows=[['Host',ai.host||'—'],['Chave',ai.has_key?'configurada':'ausente
 if(ai.reachable!==undefined)aiRows.push(['Latência',ai.latency_ms+' ms'],['Modelos',ai.model_count??'—']);if(ai.error)aiRows.push(['Erro',ai.error]);
 g.append(card('OmniRoute',aiState,!ai.gateway_configured?'Não configurado':ai.reachable===undefined?'Configurado':ai.reachable?'Conectado':'Sem conexão',aiRows));
 const w=d.motion_worker;g.append(card('Worker HyperFrames',w.online?'ok':'warn',w.online?'Online':'Offline',[['Último contato',w.last_seen_s==null?'nunca':w.last_seen_s+' s atrás']]));
-$('msg').textContent='';}catch(e){$('msg').className='err';$('msg').textContent='Falha: '+e.message}}
+$('msg').textContent='';cleanupCard();}catch(e){$('msg').className='err';$('msg').textContent='Falha: '+e.message}}
+async function cleanupCard(){try{const c=await (await fetch('/api/system/cleanup')).json();const rows=c.reasons.map(r=>[r.motivo,r.itens+' · '+gb(r.bytes)]);const card_=card('Limpeza',c.items?'warn':'ok',c.items?gb(c.bytes)+' recuperáveis':'Nada a limpar',rows.length?rows:[['Originais, planos e vídeos atuais','sempre preservados']]);if(c.items){const b=el('button',null,'Limpar arquivos gerados sem uso');b.style.marginTop='12px';b.onclick=async()=>{b.disabled=true;const r=await (await fetch('/api/system/cleanup',{method:'POST',headers:{'X-Studio-CSRF':document.querySelector('meta[name=csrf]').content}})).json();await load(false);$('msg').className='';$('msg').textContent=r.removed+' item(ns) removido(s), '+gb(r.bytes)+' liberados.'};card_.append(b)}$('grid').append(card_)}catch(e){}}
 $('refresh').onclick=()=>load(false);$('probe').onclick=()=>load(true);load(false);
 </script></body></html>

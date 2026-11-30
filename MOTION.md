@@ -1,4 +1,14 @@
-# Motion Studio — 0.2.0
+# Motion Studio
+
+## Fluxo atual (0.5.1)
+1. Ao enfileirar, o Studio guarda um snapshot do vídeo completo e envia ao HyperFrames só a janela da abertura (4 s).
+2. O worker reserva a tarefa com um token (lease), mantém heartbeat a cada 15 s e devolve a abertura renderizada.
+3. O Studio valida o arquivo (resolução, duração, áudio, decodificação completa) e coloca na fila FFmpeg a junção da abertura com o restante do vídeo.
+4. O Reviewer avalia o vídeo final. Aprovado, ele passa a ser o download principal do projeto.
+5. FFmpeg e HyperFrames nunca renderizam ao mesmo tempo, e só um worker renderiza por vez.
+Instalação do worker como serviço: `bash deploy/install-worker.sh` (ver OPERATIONS.md).
+
+## Histórico (0.2.0)
 
 O aplicativo gera uma composição HTML HyperFrames com animações GSAP e usa um worker separado para renderizar. O worker pode rodar no servidor ou numa estação mais rápida; não requer acesso ao Docker socket. O container principal continua usando FFmpeg.
 

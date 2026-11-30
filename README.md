@@ -1,4 +1,4 @@
-# CENA Studio AI — v0.5.0
+# CENA Studio AI — v0.5.1
 
 Estúdio audiovisual self-hosted. Primeira versão funcional do fluxo de montagem automática, com dashboard em português, persistência em volume Docker e renderização local com FFmpeg.
 
