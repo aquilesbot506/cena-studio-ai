@@ -111,3 +111,6 @@ motion-library/. engine 42/42.
 
 ## Próxima ação exata
 Smoke + implantação desta rodada; avisar o ChatGPT; depois REEL.md passo 2 (protótipo CENA Reel com o kit e a LUT sobre 'Bastidores Evento').
+
+## PAUSADO pelo usuário em 2026-11-30 16:47 UTC
+Estado limpo: dev/v0.6.2 = 66e9559 implantada e saudável; main = 6ff5ad1 (v0.6.1); nenhum render ou teste em andamento. Última mensagem ao ChatGPT (integração da skill editor-video) ficou sem leitura da resposta. Ao retomar: ler a resposta do ChatGPT e seguir REEL.md passo 2.
