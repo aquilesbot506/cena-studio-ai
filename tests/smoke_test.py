@@ -248,6 +248,11 @@ if r.status_code != 404:
     vr = obj["vision_report"]["frames"]
     check("Vision descarta IDs duplicados/inexistentes", len(vr) == len({f["id"] for f in vr}) and all(f["descricao"] != "duplicado" for f in vr), len(vr))
     check("abertura única com HyperFrames", obj["overlay"] is False)
+    t0, clear = 0.0, True
+    for c in obj["plan"]["cortes"]:
+        if t0 < 4.0 and c.get("texto"): clear = False
+        t0 += c["duracao"]
+    check("sem texto de cena durante a abertura HyperFrames", clear)
     check("auto duração completada", abs(obj["plan"]["duracao"] - 10) < 0.3, obj["plan"]["duracao"])
     check("auto SFX aplicados", steps.get("sound") == "done" and obj["sound_text"]["effects"], steps)
     check("auto cor da marca", obj["sound_text"]["color"] == "#ff2233")
@@ -331,6 +336,7 @@ if r.status_code != 404:
     check("auto local concluído", obj["status"] == "ready" and run_.get("status") == "done", steps)
     check("auto local sem IA declarado", steps.get("script") == "fallback" and steps.get("vision") == "fallback", steps)
     check("auto CTA no último corte", obj["plan"]["cortes"][-1]["texto"] == "Fale com a CENA")
+    check("último corte (CTA) legível: ≥ mínimo do modo", obj["plan"]["cortes"][-1]["duracao"] >= 1.6, obj["plan"]["cortes"][-1]["duracao"])
     check("auto export 1920x1080", probe(DATA / pid4 / "export.mp4")["streams"][0]["width"] == 1920)
     os.environ["AI_BASE_URL"] = saved
     r = client.post(f"/api/auto/{pid3}", headers=HDR, json={"mode": "invalido"})

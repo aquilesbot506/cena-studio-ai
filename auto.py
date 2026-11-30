@@ -60,7 +60,8 @@ AGENT_LABEL = {"director": "CENA Director", "vision": "CENA Vision", "script": "
                "colorist": "CENA Colorist", "motion": "CENA Motion", "sound": "CENA Sound",
                "branding": "CENA Branding", "render": "Renderização", "reviewer": "CENA Reviewer"}
 BUSY = {"queued", "analyzing", "rendering"}
-VISION_PROMPT_VERSION = "v2"  # part of the Vision cache key: changing the prompt invalidates old observations
+VISION_PROMPT_VERSION = "v2"
+OPENING_WINDOW = 4.0  # keep in sync with studio.OPENING_WINDOW  # part of the Vision cache key: changing the prompt invalidates old observations
 SFX_WORDS = re.compile(r"whoosh|swoosh|swish|transition|transi|hit|impact|boom|riser|swipe|pop|click|glitch", re.I)
 
 
@@ -300,6 +301,8 @@ def run_auto(app, root, p, project, media, ctx):
                            f"{len(plan['cortes'])} cortes por ranking local ({basis}), {plan['duracao']}s.",
                            {"cortes": len(plan["cortes"]), "fonte": "local"})
 
+        plan = validate(tidy_tail(plan, media, max(lo, 2.0)), media, goal)
+
         # ---- Colorist
         tracker.start("colorist")
         vals = [m for m in metrics.values() if m.get("brilho") is not None]
@@ -340,7 +343,12 @@ def run_auto(app, root, p, project, media, ctx):
         if opts.get("headline"):
             plan["titulo"] = str(opts["headline"])[:120]
             if not hf_opening: cuts[0]["texto"] = plan["titulo"]
-        if hf_opening and cuts[0].get("texto") == plan["titulo"]: cuts[0]["texto"] = ""
+        if hf_opening:
+            # The HyperFrames opening owns the first seconds: no scene text competes with its title.
+            t0 = 0.0
+            for c in cuts:
+                if t0 < OPENING_WINDOW: c["texto"] = ""
+                t0 += c["duracao"]
         if opts.get("cta"): cuts[-1]["texto"] = str(opts["cta"])[:120]
         texts = sum(1 for c in cuts if c.get("texto"))
         # One owner for the opening title: HyperFrames when queued, else the headline scene text, else FFmpeg's overlay.
@@ -418,6 +426,20 @@ def run_auto(app, root, p, project, media, ctx):
         tracker.data.update(status="error", finished=time.time())
         tracker.save()
         raise
+
+
+def tidy_tail(plan, media, lo):
+    """Never end on a sliver: a final cut shorter than the mode minimum is merged into the previous cut when the
+    source has room (the CTA lands on the last cut and must stay readable)."""
+    by_id = {m["id"]: m for m in media}
+    cuts = plan["cortes"]
+    while len(cuts) > 1 and cuts[-1]["duracao"] < lo:
+        last, prev = cuts[-1], cuts[-2]
+        room = by_id[prev["arquivo"]]["duration"] - (prev["inicio"] + prev["duracao"])
+        if room + 1e-3 < last["duracao"]: break
+        prev["duracao"] = round(prev["duracao"] + last["duracao"], 3)
+        cuts.pop()
+    return plan
 
 
 def fill_gaps(media, cuts, need, cut_range):
