@@ -3,9 +3,9 @@
 Atualizado: 2026-11-29 · Responsável nesta sessão: Claude (agente de desenvolvimento)
 
 ## Versão
-- **main publicada:** 0.4.0 (commit 92375ac)
-- **Em desenvolvimento:** 0.5.0 na branch `dev/v0.5.0` (contém 0.4.1 de `dev/v0.4.1`)
-- Servidor: v0.4.0 instalada segundo o briefing; **não verificado nesta sessão** (SSH sem chave autorizada — ver Pendências).
+- **main publicada:** 0.4.0 (commit 92375ac) — inalterada até homologação.
+- **Servidor (produção):** 0.5.0 rodando a partir da branch `dev/v0.5.0` (publicada no GitHub). Backup antes da troca: `/mnt/cena-arquivos/backups/cena-studio-ai/studio_data-v0.4.0-20261129-2347.tar.gz` (+ `.env` 600).
+- Para voltar à 0.4.0: `git checkout main && docker compose up -d --build` (o volume é compatível; projetos novos ignoram campos extras).
 
 ## Concluído (validado localmente com tests/smoke_test.py e navegador headless)
 - 0.4.0 revalidada: auth, CSRF, plano local, plano IA, visão com consentimento, storyboard, prévia 540x960, exportação 1080x1920 com áudio, handoff ZIP, teste de modelos.
@@ -23,22 +23,31 @@ Atualizado: 2026-11-29 · Responsável nesta sessão: Claude (agente de desenvol
 - Abertura HyperFrames rejeitada por "Aguarde o FFmpeg" durante a criação automática → flag interna `_after_render`.
 - Colisão de argumento `progress` no rastreador de etapas.
 
+## Homologação no servidor — 2026-11-29
+- SSH: chave `id_ed25519_cena` do Mac autorizada para `cena`.
+- v0.4.1 e v0.5.0 implantadas; smoke test dentro da imagem de produção: 24/24 (0.4.1) e 43/43 (0.5.0).
+- /system: OmniRoute conectado (834 ms), CPU sem AVX detectada, limites 2 CPU / 3 GB.
+- Teste multimodal real: combo `cena-studio-ai` identificou corretamente a imagem sintética (vermelho/azul). Funciona como Vision.
+- HyperFrames 0.9.107: `doctor` OK; composição do app 540x960 6 s renderizada em 18,2 s (110% CPU, 188 MB). Worker systemd ainda não ativado (precisa de `bash deploy/install-worker.sh`, que pede a senha ao usuário).
+- Criação automática real em "Teste 02" (2 clipes reais, Cinematic, Vision com consentimento, prévia): concluída em ~2 min; Vision descreveu 6 quadros (estruturas metálicas, treliças, painel LED, instrumentos); 12 cortes por IA, 30 s; 2 SFX do kit licenciado; Reviewer aprovado (média −17,3 dB, pico −1,7 dB). Container no teto de 200% CPU, ≤124 MB RAM; load do host até 3,7/8.
+- Bug encontrado só no servidor e corrigido: script quebrado em /intelligence (c071904); teste agora valida scripts de todas as páginas.
+- Plano anterior agora é preservado no histórico antes de cada criação automática (39c30f3).
+
 ## Revisão do ChatGPT (arquiteto) — 2026-11-29
 Aprovou conceitualmente 0.4.1 e 0.5.0 condicionado a testes reais. Aplicado: trava FFmpeg/HyperFrames, cache Vision, saturação no Colorist, teste multimodal real, estado awaiting_motion. Planejado para 0.5.1: fila persistente em SQLite (WAL) com checkpoints e retomada, cancelamento de subprocessos, credencial própria do worker, Reviewer sobre o arquivo final com motion, QC de congelamento e sincronismo A/V. Recomendação: combo dedicado `cena-studio-vision` só com modelos multimodais. Prioridades 0.5.2 sincronização com batidas, 0.5.3 legendas (whisper.cpp sem AVX ou Faster-Whisper existente, benchmark antes).
 
 ## Pendências (bloqueios)
-1. **SSH:** o servidor aceita só senha para `cena@100.76.172.81`. Usuário precisa rodar `ssh-copy-id` a partir do Mac (instrução enviada no chat).
-2. **GitHub push:** a sessão do agente não tem credencial para o repositório; as branches estão locais. Publicar a partir do servidor ou com acesso GitHub vinculado.
-3. **ChatGPT:** extensão Claude in Chrome não conectada; conversa "Criar app edição audiovisual" ainda não lida.
-4. Validar no servidor real: build Docker, nome da rede do OmniRoute, combo `cena-studio-ai` como Director/Vision (suporte a image_url), worker HyperFrames + systemd, desempenho no Xeon W3530 sem AVX, uso de /mnt/cena-arquivos.
+1. Ativar o worker HyperFrames: `cd ~/cena-studio-ai && bash deploy/install-worker.sh` (usuário digita a senha).
+2. Checklist do arquiteto ainda aberto: render Commercial e Social reais, exportação final, abertura HyperFrames automática com marca, teste de recuperação após interrupção.
+3. Volume no disco raiz (32 GB livres). Migrar `studio_data` para /mnt/cena-arquivos requer autorização (mudança de infraestrutura).
+4. Rede do OmniRoute: ligação atual sobrevive a rebuilds/reinícios, não a recriação do container OmniRoute (criado por `docker run`). Definitivo exige alterar o comando de criação do OmniRoute — pedir autorização.
 5. Localizar EDIT-IA-PRO.zip / Archive(1).zip / Archive 2.zip e checar licenças antes de importar SFX/fontes (pasta ~/EDIT-IA-PRO existe no Mac).
 
 ## Próximas etapas
-1. Desbloquear SSH → `git fetch` das branches no servidor (bundle), backup do volume, `docker compose up -d --build`, testes reais com filmagens curtas.
-2. Configurar rede do OmniRoute via override e testar /system → Testar OmniRoute.
-3. Ativar worker HyperFrames via systemd e testar abertura automática.
-4. Consultar o ChatGPT (arquiteto) sobre 0.6.0 Reference Studio com os resultados reais.
-5. Merge em main após validação no servidor.
+1. Worker ativo → teste de abertura HyperFrames automática com marca; Reviewer sobre o arquivo final.
+2. Renders reais Commercial e Social + exportação 1080p; medir tempo e recursos.
+3. Merge de dev/v0.5.0 em main após o checklist.
+4. 0.5.1: fila SQLite WAL com checkpoints/retomada, cancelamento, credencial própria do worker.
 
 ## Commits desta sessão
 - d349aad feat: v0.4.1 diagnostics, permanent OmniRoute network, systemd worker and smoke tests (dev/v0.4.1)

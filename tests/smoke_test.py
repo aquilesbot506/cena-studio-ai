@@ -231,6 +231,7 @@ if r.status_code != 404:
     steps = {s["agent"]: s["status"] for s in run_.get("steps", [])}
     check("auto etapas registradas", steps and all(v in ("done", "skipped", "fallback") for v in steps.values()), steps)
     check("auto prévia existe", (DATA / pid3 / "preview.mp4").is_file())
+    check("auto grava relatório visual revisável", (obj.get("vision_report") or {}).get("observed", 0) > 0)
     check("auto duração completada", abs(obj["plan"]["duracao"] - 10) < 0.3, obj["plan"]["duracao"])
     check("auto SFX aplicados", steps.get("sound") == "done" and obj["sound_text"]["effects"], steps)
     check("auto cor da marca", obj["sound_text"]["color"] == "#ff2233")

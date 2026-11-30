@@ -220,6 +220,11 @@ def run_auto(app, root, p, project, media, ctx):
         report = {"amostras": len(wanted), "medidas": len(metrics), "observadas_ia": len(observations), "cache": cached_hits,
                   "modelo": models["vision"] if observations else "", "avisos": vision_warn}
         if observations:
+            # Same report shape as /intelligence, so the observations can be reviewed there.
+            change(p, vision_report={"requested": len(wanted), "sampled": len(wanted), "observed": len(observations),
+                                     "clips_total": len(media), "clips_observed": len({o["arquivo"] for o in observations}),
+                                     "frames": observations, "vision_model": models["vision"], "director_model": models["director"],
+                                     "warnings": vision_warn, "created": time.time(), "source": "auto"})
             tracker.finish("vision", summary=f"{len(observations)} quadro(s) descritos por IA" + (f" ({cached_hits} do cache)" if cached_hits else "") + f"; {len(metrics)} com brilho, contraste e saturação medidos.", output=report)
         else:
             why = ("sem consentimento para envio de quadros" if not opts.get("consent_vision")
