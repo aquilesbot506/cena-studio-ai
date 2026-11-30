@@ -409,11 +409,14 @@ def render(ctx, p, project, plan, media, work, w, h, mode, threads, title_file=N
         args = ["ffmpeg", "-nostdin", "-hide_banner", "-loglevel", "error", "-y", "-filter_threads", threads,
                 "-threads", "1", "-ss", f"{c['inicio']:.3f}", "-t", f"{src_secs + 0.2:.3f}", "-i", path]
         # Ambient sound is never slowed down: it plays at normal speed under the slow-motion picture.
-        if m["audio"]: args += ["-threads", "1", "-ss", f"{c['inicio']:.3f}", "-t", f"{secs:.3f}", "-i", path]
+        if m["audio"]: args += ["-threads", "1", "-ss", f"{c['inicio']:.3f}", "-t", f"{secs + 0.2:.3f}", "-i", path]  # margin: an AAC seek delivers a little less (apad filled it with silence); atrim cuts exactly
         else: args += ["-f", "lavfi", "-t", f"{secs:.3f}", "-i", "anullsrc=channel_layout=stereo:sample_rate=48000"]
         af = f"aresample=48000,aformat=channel_layouts=stereo,apad,atrim=0:{secs:.4f}"
-        args += ["-map", "0:v:0", "-map", "1:a:0", "-vf", vf, "-af", af,
-                 "-frames:v", str(L), *seg_enc, str(dest)]
+        # Exact frame count by the filter (trim) and the file length by -t, which applies per stream: "-frames:v"
+        # closed the file as soon as the video hit its limit and dropped the audio still buffered (~0.5 s per
+        # segment), which concat then filled with silence — a hole in the ambient sound at every hard cut.
+        args += ["-map", "0:v:0", "-map", "1:a:0", "-vf", vf + f",trim=end_frame={L},setpts=PTS-STARTPTS", "-af", af,
+                 "-t", f"{L / FPS:.4f}", *seg_enc, str(dest)]
         run(args)
         items.append((dest, L, (c["transicao"], c["transicao_frames"])))
         change(p, progress=20 + int(50 * (i + 1) / len(man["cortes"])))
