@@ -33,6 +33,7 @@ Atualizado: 2026-11-29 · Responsável nesta sessão: Claude (agente de desenvol
 - Bug encontrado só no servidor e corrigido: script quebrado em /intelligence (c071904); teste agora valida scripts de todas as páginas.
 - Plano anterior agora é preservado no histórico antes de cada criação automática (39c30f3).
 - Auditoria de código do ChatGPT (4 P0, 10 achados de segurança/regressão) aplicada em 76b05c3 e implantada; smoke test na imagem de produção OK; teste Vision aleatório 6/6 corretos no combo `cena-studio-ai`.
+- Segunda revisão aplicada em f0d6efc (CSRF/retry do worker, heartbeat do job inteiro, cancelamento de abertura substituída, senha base64, lease único); smoke test 69/69 na imagem de produção no servidor.
 - Divergência registrada: o projeto não é bloqueado em `awaiting_motion` (worker offline travaria o projeto); nova execução marca a anterior como `superseded`.
 
 ## Revisão do ChatGPT (arquiteto) — 2026-11-29
@@ -44,6 +45,9 @@ Aprovou conceitualmente 0.4.1 e 0.5.0 condicionado a testes reais. Aplicado: tra
 3. Volume no disco raiz (32 GB livres). Migrar `studio_data` para /mnt/cena-arquivos requer autorização (mudança de infraestrutura).
 4. Rede do OmniRoute: ligação atual sobrevive a rebuilds/reinícios, não a recriação do container OmniRoute (criado por `docker run`). Definitivo exige alterar o comando de criação do OmniRoute — pedir autorização.
 5. Localizar EDIT-IA-PRO.zip / Archive(1).zip / Archive 2.zip e checar licenças antes de importar SFX/fontes (pasta ~/EDIT-IA-PRO existe no Mac).
+
+## Escopo acordado da v0.5.1 (Production Stability)
+Migrar armazenamento para /mnt/cena-arquivos/cena-studio-ai/{data,worker-tmp,backups}; worker systemd homologado; fencing token por lease (job_id, worker_id, lease_token, expires); fila SQLite WAL com checkpoints e retomada; manifesto de entrega (artefato final aprovado, inclusive MP4 com Motion) e Reviewer sobre ele; credencial exclusiva do worker; cancelamento de processos; retenção e limpeza de snapshots/candidatos; relatório Vision por run_id; alertas x falhas no Reviewer; tolerância de duração configurável; estado superseded também nos fluxos manuais.
 
 ## Próximas etapas
 1. Worker ativo → teste de abertura HyperFrames automática com marca; Reviewer sobre o arquivo final.
