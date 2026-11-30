@@ -166,7 +166,10 @@ def soft_snap(cuts, beats, media_by_id, tolerance=0.25):
         if abs(shift) <= tolerance:
             room = media_by_id[out[i]["arquivo"]]["duration"] - out[i]["inicio"]
             nxt = out[i + 1]["duracao"] - shift
-            if 0 < out[i]["duracao"] + shift <= room and nxt >= 0.6:
+            # The next cut grows when the boundary moves earlier: its clip must hold the extra material too,
+            # otherwise validation would trim it later and the edit would lose length.
+            room_next = media_by_id[out[i + 1]["arquivo"]]["duration"] - out[i + 1]["inicio"]
+            if 0 < out[i]["duracao"] + shift <= room and 0.6 <= nxt <= room_next:
                 out[i]["duracao"] = round(out[i]["duracao"] + shift, 3)
                 out[i + 1]["duracao"] = round(nxt, 3)
         t += out[i]["duracao"]

@@ -166,6 +166,15 @@ ok61, f61 = auto.qc(qcf, 2.0, (320, 568), None, 61)
 check("Reviewer aprova quando os quadros batem com o manifesto", ok60, f60)
 check("Reviewer reprova um único quadro de diferença", (not ok61) and any("quadros" in x for x in f61), f61)
 
+# ---------------------------------------------------------------- soft snap respects the next clip (architect audit A05)
+mshort = {"a": {"id": "a", "duration": 30.0, "fps": 30}, "b": {"id": "b", "duration": 2.0, "fps": 30}}
+pair = [{"arquivo": "a", "inicio": 0.0, "duracao": 2.2}, {"arquivo": "b", "inicio": 0.0, "duracao": 2.0}, {"arquivo": "a", "inicio": 5.0, "duracao": 2.0}]
+snapped = music.soft_snap(pair, [2.0, 4.0, 6.0], mshort)
+check("soft snap não estende o próximo corte além do material dele", snapped[1]["duracao"] <= 2.0 and abs(sum(c["duracao"] for c in snapped) - 6.2) < 1e-6, snapped)
+pair2 = [{"arquivo": "a", "inicio": 0.0, "duracao": 2.2}, {"arquivo": "a", "inicio": 10.0, "duracao": 2.0}, {"arquivo": "a", "inicio": 5.0, "duracao": 2.0}]
+snapped2 = music.soft_snap(pair2, [2.0, 4.0, 6.0], mshort)
+check("soft snap ainda alinha quando há material", abs(snapped2[0]["duracao"] - 2.0) < 1e-6 and abs(sum(c["duracao"] for c in snapped2) - 6.2) < 1e-6, snapped2)
+
 # ---------------------------------------------------------------- resolve (frames)
 m60 = [{"id": "s", "duration": 5.0, "fps": 60, "width": 1920, "height": 1080, "audio": True}]
 man = engine.resolve([{"arquivo": "s", "inicio": 3.0, "duracao": 1.5, "velocidade": 0.5, "transicao": "dissolve", "dur_transicao": 0.6},
