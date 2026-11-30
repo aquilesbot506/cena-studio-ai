@@ -8,6 +8,7 @@ from intelligence import gateway
 from system import register as register_system
 from version import VERSION
 from taskqueue import TaskQueue
+from workertoken import WORKER_PATHS, valid as worker_token_valid
 from gate import acquire_ffmpeg, release_ffmpeg
 from auto import register as register_auto, run_auto
 from flask import Flask, request, jsonify, render_template, send_from_directory, abort, Response
@@ -35,6 +36,12 @@ STYLES = {"Cinematográfico":4, "High Energy":2, "Institucional premium":5, "Equ
 @app.before_request
 def protect():
     if request.path == "/health": return
+    bearer = request.headers.get("Authorization","")
+    if bearer.startswith("Bearer "):
+        # Worker credential: only the HyperFrames worker endpoints, never the dashboard or project APIs.
+        # No CSRF here: bearer tokens are not sent automatically by browsers.
+        if WORKER_PATHS.match(request.path) and worker_token_valid(ROOT, bearer[7:].strip()): return
+        return Response("Credencial do worker inválida para este recurso",403)
     a = request.authorization
     if not a or not hmac.compare_digest(a.username or "", USER) or not hmac.compare_digest(a.password or "", PASSWORD):
         return Response("Autenticação necessária",401,{"WWW-Authenticate":'Basic realm="CENA Studio AI"'})
@@ -73,11 +80,26 @@ def change(p, **kw):
     with LOCK:
         obj=load(p); obj.update(kw); save(p,obj); return obj
 
+CURRENT={"project":None,"proc":None,"cancel":False}  # the FFmpeg job running now, for safe cancellation
+
+class Cancelled(RuntimeError):
+    pass
+
 def run(args, timeout=1800):
-    result=subprocess.run(args,stdout=subprocess.PIPE,stderr=subprocess.PIPE,timeout=timeout,check=False)
-    if result.returncode:
-        raise RuntimeError(result.stderr.decode(errors="replace")[-1600:])
-    return result.stdout
+    proc=subprocess.Popen(args,stdout=subprocess.PIPE,stderr=subprocess.PIPE)
+    mine=threading.current_thread().name=="render-worker"
+    if mine: CURRENT["proc"]=proc
+    try:
+        out,err=proc.communicate(timeout=timeout)
+    except subprocess.TimeoutExpired:
+        proc.kill(); proc.communicate(); raise RuntimeError("Tempo limite do FFmpeg excedido")
+    finally:
+        if mine: CURRENT["proc"]=None
+    if mine and CURRENT["cancel"]:
+        raise Cancelled("Cancelado pelo usuário")
+    if proc.returncode:
+        raise RuntimeError(err.decode(errors="replace")[-1600:])
+    return out
 
 def probe(path):
     data=json.loads(run(["ffprobe","-v","error","-show_streams","-show_format","-of","json",str(path)],60))
@@ -221,16 +243,29 @@ def worker():
         p=ROOT/pid
         if not (p/"project.json").is_file():
             TASKS.failed(tid,"projeto inexistente"); continue
+        CURRENT.update(project=pid,cancel=False)
         try:
             if acquire_ffmpeg(ROOT, lambda: change(p,status="queued",error="",warning="Aguardando o worker HyperFrames liberar o processador.")):
                 change(p,warning="")
             process(p,mode)
             TASKS.done(tid)
         except Exception as e:
-            app.logger.exception("Processamento falhou")
-            change(p,status="error",error=str(e)[-1600:])
-            TASKS.failed(tid,e)
+            if not CURRENT["cancel"]:
+                app.logger.exception("Processamento falhou")
+                change(p,status="error",error=str(e)[-1600:])
+                TASKS.failed(tid,e)
+                continue
+            # Cancelled (whatever exception the cancellation surfaced as inside the pipeline).
+            # Work files are discarded; originals, plan and previously delivered videos are untouched.
+            for w in p.glob("work-*"): shutil.rmtree(w,ignore_errors=True)
+            for c in p.glob("*-candidate.mp4"):
+                if not load(p).get(c.name.split("-candidate")[0]+"_candidate"): c.unlink(missing_ok=True)
+            obj=load(p); run_=obj.get("auto_run") or {}
+            extra={"auto_run":{**run_,"status":"cancelled"}} if run_.get("status") in ("running","error") else {}
+            change(p,status="planned" if obj.get("plan") else "uploaded",progress=0,error="",warning="Processamento cancelado.",**extra)
+            TASKS.failed(tid,"cancelado")
         finally:
+            CURRENT.update(project=None,cancel=False)
             release_ffmpeg()
 
 @app.get("/health")
@@ -295,6 +330,22 @@ def submit(pid,mode):
         change(p,status="queued",progress=0,error="")
         TASKS.put((p,mode))
     return {"status":"queued"},202
+
+@app.post("/api/projects/<pid>/cancel")
+def cancel(pid):
+    """Cancel this project's queued tasks and stop its running FFmpeg job, if any."""
+    p=pid_path(pid)
+    removed=TASKS.cancel_queued(p)
+    running=CURRENT["project"]==pid
+    if running:
+        CURRENT["cancel"]=True
+        proc=CURRENT["proc"]
+        if proc and proc.poll() is None: proc.terminate()
+    elif removed:
+        obj=load(p)
+        change(p,status="planned" if obj.get("plan") else "uploaded",progress=0,warning="Processamento cancelado.")
+    if not (running or removed): abort(409,"Nada em processamento neste projeto")
+    return {"cancelled_queued":removed,"stopping_running":running}
 
 @app.get("/api/projects/<pid>/plan.json")
 def download_plan(pid):

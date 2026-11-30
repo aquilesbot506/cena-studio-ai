@@ -398,7 +398,16 @@ if r.status_code != 404:
                 studio.TOKEN = "rotated" + studio.TOKEN[7:]; studio.app.config["CSRF_TOKEN"] = studio.TOKEN; return
             time.sleep(0.05)
     threading.Thread(target=rotate, daemon=True).start()
-    env = {**os.environ, "CENA_STUDIO_WORKER_PASSWORD_B64": base64.b64encode(PASSWORD.encode()).decode()}
+    # Exclusive worker credential: valid for worker endpoints only.
+    import workertoken
+    wtoken = workertoken.issue(DATA)
+    BW = {"Authorization": "Bearer " + wtoken}
+    check("credencial do worker acessa endpoint do worker", client.get("/api/studio/worker", headers=BW).status_code == 200)
+    check("credencial do worker não acessa projetos", client.get("/api/projects", headers=BW).status_code == 403)
+    check("credencial do worker não acessa o painel", client.get("/", headers=BW).status_code == 403)
+    check("credencial inválida recusada", client.get("/api/studio/worker", headers={"Authorization": "Bearer x" * 3}).status_code == 403)
+    env = {**os.environ, "CENA_STUDIO_WORKER_TOKEN": wtoken}
+    env.pop("CENA_STUDIO_WORKER_PASSWORD_B64", None)
     logs = []
     for _ in range(4):  # oldest queued job first: drain until this project's opening is delivered
         w = subprocess.run([sys.executable, str(REPO / "scripts" / "motion_worker.py"), "--url", f"http://127.0.0.1:{http.server_port}",
@@ -455,8 +464,43 @@ if r.status_code != 404:
         obj = client.get(f"/api/creative/{pid6}", headers=AUTH).get_json()
         if obj["motion_job"]["status"] != "finalizing" and obj["status"] not in ("queued", "rendering", "analyzing"): break
         time.sleep(0.2)
+    # Cancelling a running opening: the lease is revoked and the worker kills the render within a heartbeat.
+    slow = tools / "hyperframes-slow"
+    slow.write_text(f"#!/bin/sh\ntouch {tools}/slow-started\nsleep 60\ncp footage.mp4 \"$4\"\n"); slow.chmod(0o755)
+    wait(pid6, 400)
+    client.post("/api/studio/jobs", headers=HDR, json={"project": pid6, "source": "preview", "title": "Cancelar"})
+    http2 = make_server("127.0.0.1", 0, studio.app, threaded=True)
+    threading.Thread(target=http2.serve_forever, daemon=True).start()
+    wp = subprocess.Popen([sys.executable, str(REPO / "scripts" / "motion_worker.py"), "--url", f"http://127.0.0.1:{http2.server_port}",
+                           "--gsap", str(tools / "gsap.min.js"), "--cli", str(slow), "--once"],
+                          env={**env, "CENA_WORKER_HEARTBEAT": "1"}, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+    for _ in range(200):
+        if (tools / "slow-started").exists(): break
+        time.sleep(0.1)
+    jid = client.get(f"/api/creative/{pid6}", headers=AUTH).get_json()["motion_job"]["id"]
+    t_cancel = time.time()
+    r = client.post(f"/api/studio/jobs/{pid6}/{jid}/cancel", headers=HDR)
+    try: out, _ = wp.communicate(timeout=30)
+    except subprocess.TimeoutExpired: wp.kill(); out = "timeout"
+    check("cancelar abertura em execução interrompe o worker", r.status_code == 200 and time.time() - t_cancel < 15
+          and "revogada" in out and client.get(f"/api/creative/{pid6}", headers=AUTH).get_json()["motion_job"]["status"] == "cancelled", (r.status_code, out[-300:]))
+    http2.shutdown()
     check("abertura sobre versão anterior não é publicada", obj["motion_job"].get("stale") is True and "preview" not in (obj.get("deliverable") or {}),
           (obj["motion_job"].get("status"), obj["motion_job"].get("stale"), obj.get("deliverable")))
+
+# Cancelling FFmpeg work: queued and running tasks stop; delivered files are untouched.
+r = create("Cancelar FFmpeg", fmt="16:9", duration=12)
+pc = r.get_json()["id"]
+client.post(f"/api/projects/{pc}/plan", headers=HDR); wait(pc)
+client.post(f"/api/projects/{pc}/export", headers=HDR); obj = wait(pc)
+stamp = (DATA / pc / "export.mp4").stat().st_mtime_ns
+client.post(f"/api/projects/{pc}/plan", headers=HDR)
+client.post(f"/api/projects/{pc}/export", headers=HDR)
+r = client.post(f"/api/projects/{pc}/cancel", headers=HDR)
+obj = wait(pc)
+check("cancelar processamento FFmpeg", r.status_code == 200 and obj["status"] in ("planned", "ready") and "cancelado" in (obj.get("warning") or "").lower()
+      and (DATA / pc / "export.mp4").stat().st_mtime_ns == stamp and not list((DATA / pc).glob("work-*")), (r.status_code, obj["status"], obj.get("warning")))
+check("cancelar sem processamento → 409", client.post(f"/api/projects/{pc}/cancel", headers=HDR).status_code == 409)
 
 server.shutdown()
 print()

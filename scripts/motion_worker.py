@@ -8,6 +8,7 @@ import os
 import shutil
 import subprocess
 import tempfile
+import signal
 import threading
 import time
 import urllib.error
@@ -29,12 +30,18 @@ if url.scheme!="https" and not (url.scheme=="http" and url.hostname in ("127.0.0
     parser.error("Use HTTPS ou HTTP em loopback/túnel SSH")
 if not Path(args.gsap).is_file(): parser.error("GSAP local não encontrado. Consulte MOTION.md.")
 if not shutil.which(args.cli): parser.error("CLI HyperFrames não encontrada no PATH. Use --cli.")
-_b64=os.getenv("CENA_STUDIO_WORKER_PASSWORD_B64","")
-password=(base64.b64decode(_b64).decode() if _b64 else os.getenv("CENA_STUDIO_WORKER_PASSWORD")) or getpass.getpass("Senha do Studio: ")
-auth="Basic "+base64.b64encode((args.user+":"+password).encode()).decode()
+_token=os.getenv("CENA_STUDIO_WORKER_TOKEN","").strip()
+if _token:
+    # Exclusive worker credential (preferred): valid only for the worker endpoints.
+    auth="Bearer "+_token
+else:
+    _b64=os.getenv("CENA_STUDIO_WORKER_PASSWORD_B64","")
+    password=(base64.b64decode(_b64).decode() if _b64 else os.getenv("CENA_STUDIO_WORKER_PASSWORD")) or getpass.getpass("Senha do Studio: ")
+    auth="Basic "+base64.b64encode((args.user+":"+password).encode()).decode()
 csrf=""
 
 LEASE={}  # fencing token of the job this worker currently holds
+REVOKED=threading.Event()  # set when the Studio revoked our lease (job cancelled or expired)
 
 def _open(path,method,data,kind,length,timeout):
     headers={"Authorization":auth}
@@ -62,12 +69,15 @@ def post(path,obj):
 
 def execute(job):
     path="/api/studio/jobs/"+job["project"]+"/"+job["id"]
-    LEASE["token"]=job.get("lease_token","")
+    LEASE["token"]=job.get("lease_token",""); REVOKED.clear()
     stop=threading.Event()
     def pulse():
         # Presence for the whole job (download, render, upload): keeps the lease fresh and the dashboard accurate.
-        while not stop.wait(15):
+        # A refused heartbeat (409) means the lease was revoked or expired: stop rendering.
+        while not stop.wait(float(os.getenv("CENA_WORKER_HEARTBEAT","15"))):
             try: req(path+"/heartbeat","POST",b"{}","application/json",timeout=20).close()
+            except urllib.error.HTTPError as e:
+                if e.code==409: REVOKED.set(); return
             except Exception: pass
     threading.Thread(target=pulse,daemon=True).start()
     try:
@@ -94,9 +104,18 @@ def _execute(job,path):
         keep=("PATH","HOME","LANG","LC_ALL","TMPDIR","XDG_RUNTIME_DIR","XDG_CACHE_HOME","USER","LOGNAME","SHELL","TZ")
         env={k:os.environ[k] for k in keep if k in os.environ}
         env.update({"HYPERFRAMES_NO_TELEMETRY":"1","DO_NOT_TRACK":"1"})
-        subprocess.run([args.cli,"render",".","--output",str(output),"--fps","30","--quality",
-                        "draft" if job["source"]=="preview" else "standard","--workers","1"],
-                       cwd=folder,env=env,check=True,timeout=3600)
+        proc=subprocess.Popen([args.cli,"render",".","--output",str(output),"--fps","30","--quality",
+                               "draft" if job["source"]=="preview" else "standard","--workers","1"],
+                              cwd=folder,env=env,start_new_session=True)
+        started=time.time()
+        while proc.poll() is None:
+            if REVOKED.is_set() or time.time()-started>3600:
+                # Kill the whole process group (Chrome children included).
+                try: os.killpg(proc.pid,signal.SIGTERM); proc.wait(15)
+                except Exception: os.killpg(proc.pid,signal.SIGKILL)
+                raise RuntimeError("Renderização interrompida: reserva revogada" if REVOKED.is_set() else "Tempo limite do HyperFrames excedido")
+            time.sleep(1)
+        if proc.returncode: raise RuntimeError(f"HyperFrames terminou com código {proc.returncode}")
         if not output.is_file(): raise RuntimeError("CLI não gerou o vídeo")
         streams=[]
         def reopen():
@@ -115,15 +134,21 @@ while True:
         job=post("/api/studio/claim",{})
     except urllib.error.HTTPError as e:
         if e.code in (401,403):
-            with req("/api/studio/worker") as r: csrf=json.loads(r.read())["csrf"]
+            time.sleep(5)  # wrong/rotated credential: retry slowly, never spin
+            try:
+                with req("/api/studio/worker") as r: csrf=json.loads(r.read())["csrf"]
+            except urllib.error.HTTPError as again:
+                print("Credencial recusada pelo Studio (HTTP %d)."%again.code,flush=True)
             continue
         raise
     if job:
         try: execute(job)
         except Exception as e:
             print("Falha:",str(e),flush=True)
-            try: post("/api/studio/jobs/"+job["project"]+"/"+job["id"]+"/error",{"error":str(e)})
-            except Exception as notify: print("Falha ao registrar erro:",str(notify),flush=True)
+            if REVOKED.is_set(): print("Tarefa cancelada no Studio; nada a registrar.",flush=True)
+            else:
+              try: post("/api/studio/jobs/"+job["project"]+"/"+job["id"]+"/error",{"error":str(e)})
+              except Exception as notify: print("Falha ao registrar erro:",str(notify),flush=True)
         LEASE.clear()
     if args.once: break
     if not job: time.sleep(5)

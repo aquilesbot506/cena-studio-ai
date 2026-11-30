@@ -4,8 +4,11 @@
 - Fila persistente em SQLite (WAL): tarefas enfileiradas sobrevivem a reinícios; a que estava em execução é retomada uma vez e só então marcada como falha. Testado com SIGKILL no meio de uma exportação (tests/restart_test.py).
 - Reserva do worker com token de fencing (lease_token, lease_until): heartbeat, resultado e erro exigem a reserva vigente; reservas vencidas são encerradas e liberam o processador.
 - HyperFrames renderiza só a janela da abertura (4 s) em vez do vídeo inteiro; o FFmpeg junta a abertura ao restante na fila de renderização. Na prática: de ~8 min para segundos de HyperFrames + uma passada FFmpeg.
+- Cortes finais nunca mais curtos que o mínimo do modo (CTA legível); sem texto de cena sob a abertura HyperFrames.
 - Manifesto de entrega: o botão principal baixa/exibe o vídeo final aprovado (com abertura); a versão FFmpeg segue disponível em ?raw=1. Reviewer roda sobre o arquivo final. Nova versão FFmpeg aposenta a entrega anterior; abertura feita sobre versão desatualizada não é publicada.
 - Título duplicado eliminado: se a base tem o título básico, o Studio re-renderiza sem ele e enfileira a abertura em seguida.
+- Credencial exclusiva do worker (token gerado dentro do container, guardado só como hash, válido apenas nos endpoints do worker); o instalador a configura sem exibi-la e a senha administrativa deixa de ficar no servidor.
+- Cancelamento seguro: botão Cancelar nos projetos em processamento (fila e FFmpeg em execução, descartando só temporários) e nas aberturas em execução (reserva revogada; o worker encerra o HyperFrames e o Chrome no próximo heartbeat).
 - Limpeza segura em /system: prévia do que será removido e botão; só arquivos gerados sem referência (aberturas antigas, storyboards anteriores, temporários, candidatos reprovados após 7 dias).
 - Reviewer separa Falha (bloqueia) de Alerta (informativo); tolerância de duração configurável (QC_MIN_DURATION_RATIO); relatório Vision identificado por execução e limpo quando não há análise; contagem real de quadros amostrados; edição manual também substitui uma execução automática pendente.
 

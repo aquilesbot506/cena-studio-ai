@@ -388,8 +388,9 @@ def register(app, root, lock, pid_path, load, change, probe, run, csrf):
     def cancel(pid,jid):
         p=pid_path(pid)
         with lock:
-            item=job_check(p,jid,("queued",))
-            item.update(status="cancelled")
+            item=job_check(p,jid,("queued","running"))
+            # Revoking the lease stops a running worker: its next heartbeat is refused and it kills the render.
+            item.update(status="cancelled",lease_token="",lease_until=0)
             change(p,motion_job=item,**finish_auto(p,jid,"partial","Abertura HyperFrames cancelada; vídeo FFmpeg aprovado permanece."))
         return jsonify(item)
 

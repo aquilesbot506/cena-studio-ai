@@ -46,6 +46,12 @@ class TaskQueue:
         with self._db() as db:
             return [r[0] for r in db.execute("SELECT mode FROM tasks WHERE project=? AND state IN ('queued','running') ORDER BY id", (Path(project).name,))]
 
+    def cancel_queued(self, project):
+        with self._db() as db:
+            cur = db.execute("UPDATE tasks SET state='failed', finished=?, error='cancelado' WHERE project=? AND state='queued'",
+                             (time.time(), Path(project).name))
+            return cur.rowcount
+
     # ------------------------------------------------------------ consumer
     def get(self, timeout=None):
         """Block until a task is available; mark it running. Returns (id, project, mode)."""
