@@ -4,8 +4,11 @@
 {% block content %}
 <div class="panel">
   <h2>{{ project.name }} — Editor PRO</h2>
-  <p>Motor licenciado externo (Claude + editor-video). Envie o material para o computador editor, revise a amostra e importe o resultado. O motor não está incluído neste servidor.</p>
+  <p>Motor licenciado externo (Claude + editor-video). Envie o material para o computador editor, revise a amostra e importe o resultado. O motor não está incluído neste servidor. A fila só avança se um worker compatível estiver ativo.</p>
   <p><a class="btn" href="/project/{{ pid }}">Voltar ao projeto</a> <a class="btn primary" href="/api/pro/{{ pid }}/bundle">Baixar filmagens e briefing</a></p>
+  <p>Fila PRO: <strong>{{ job.get("status", "sem tarefa") }}</strong> {{ job.get("error", "") }}</p>
+  <label><input type="checkbox" id="authorize"> Autorizo a transferência dos originais ao worker e o processamento pelo provedor de IA configurado nele, respeitando os direitos de uso.</label>
+  <button id="queue" class="primary" type="button">Enviar para edição PRO</button> <a class="btn" href="/project/{{ pid }}/pro">Atualizar estado</a>
   <p>No computador com o EDIT IA PRO instalado, execute o assistente <code>tools/pro-runner.py</code> com o ZIP baixado ou abra a pasta extraída no Claude Code e peça para ler BRIEFING.md e projeto-cena.json.</p>
   <form id="import" enctype="multipart/form-data">
     <label for="video">Importar prévia ou vídeo final (MP4)</label>
@@ -27,6 +30,16 @@
 {% endblock %}
 {% block scripts %}
 <script>
+document.getElementById('queue').addEventListener('click',async()=>{
+  const status=document.getElementById('status');
+  if(!document.getElementById('authorize').checked){status.textContent='Autorize o processamento antes de enviar.';return;}
+  const btn=document.getElementById('queue'); btn.disabled=true;
+  try{
+    const r=await fetch('/api/pro/'+{{ pid|tojson }}+'/queue',{method:'POST',headers:{'X-Studio-CSRF':document.querySelector('meta[name=csrf]').content,'Content-Type':'application/json'},body:JSON.stringify({authorize:true})});
+    if(!r.ok)throw new Error('Fila recusou ('+r.status+'). Confira se existe um job ativo.');
+    location.reload();
+  }catch(err){status.textContent=err.message;btn.disabled=false;}
+});
 document.getElementById('import').addEventListener('submit',async e=>{
   e.preventDefault();
   const status=document.getElementById('status'), btn=e.target.querySelector('button');
