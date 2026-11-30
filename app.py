@@ -9,6 +9,7 @@ from system import register as register_system
 from version import VERSION
 from taskqueue import TaskQueue
 from workertoken import WORKER_PATHS, valid as worker_token_valid
+from pro_worker_token import PATHS as PRO_WORKER_PATHS, valid as pro_worker_valid
 from gate import acquire_ffmpeg, release_ffmpeg
 from auto import register as register_auto, run_auto
 from flask import Flask, request, jsonify, render_template, send_from_directory, abort, Response
@@ -43,6 +44,7 @@ def protect():
         # Worker credential: only the HyperFrames worker endpoints, never the dashboard or project APIs.
         # No CSRF here: bearer tokens are not sent automatically by browsers.
         if WORKER_PATHS.match(request.path) and worker_token_valid(ROOT, bearer[7:].strip()): return
+        if PRO_WORKER_PATHS.fullmatch(request.path) and pro_worker_valid(ROOT, bearer[7:].strip()): return
         return Response("Credencial do worker inválida para este recurso",403)
     a = request.authorization
     if not a or not hmac.compare_digest(a.username or "", USER) or not hmac.compare_digest(a.password or "", PASSWORD):
@@ -477,7 +479,7 @@ register_system(app,ROOT,TASKS,ai_settings,gateway)
 AUTO_CTX={"run":run,"change":change,"load":load,"process":process,"validate":validate_plan,"looks":LOOKS,"formats":FORMATS}
 register_auto(app,ROOT,LOCK,pid_path,load,change,TASKS,TOKEN)
 from pro_editor import register as register_pro_editor
-register_pro_editor(app,pid_path,load,probe,TOKEN)
+register_pro_editor(app,ROOT,pid_path,load,probe,TOKEN)
 
 def kill_orphans():
     """FFmpeg processes left by a crashed Studio process in this container (same PID namespace) would compete
