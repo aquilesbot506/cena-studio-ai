@@ -150,6 +150,12 @@ roles_c = direction.assign_roles(cuts_c, front, music.climax_window(front, 29.7)
 first_climax = roles_c.index("climax") if "climax" in roles_c else -1
 check("curva: gancho, crescendo antes do clímax e clímax no último terço", first_climax >= 5 and "crescendo" in roles_c[:first_climax], roles_c)
 
+# ---------------------------------------------------------------- UI guards (architect audit A01/A04)
+tpl = (Path(__file__).resolve().parent.parent / "templates" / "project.html").read_text(encoding="utf-8")
+check("recriação automática só envia consentimento explícito (=== true)", "consent_text_ai!==false" not in tpl and "consent_vision!==false" not in tpl
+      and "consent_text_ai:r.consent_text_ai===true" in tpl and "consent_vision:r.consent_vision===true" in tpl)
+check("troca de versão redesenha player e timeline", "current=k;renderStage();renderStrip()" in tpl)
+
 # ---------------------------------------------------------------- resolve (frames)
 m60 = [{"id": "s", "duration": 5.0, "fps": 60, "width": 1920, "height": 1080, "audio": True}]
 man = engine.resolve([{"arquivo": "s", "inicio": 3.0, "duracao": 1.5, "velocidade": 0.5, "transicao": "dissolve", "dur_transicao": 0.6},

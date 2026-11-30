@@ -110,7 +110,7 @@ def energy_at(energy, t):
     return energy[max(0, min(len(energy) - 1, int(t)))]
 
 
-def climax_window(energy, total, width=None, earliest=0.45):
+def climax_window(energy, total, width=None, earliest=0.6):
     """Start time of the climax: the most energetic window of the edit that starts in its second half
     (from `earliest` of the duration). A trailer peak in the first seconds belongs to the hook, never to the
     climax: a climax at the start leaves no crescendo and a long flat development after it."""

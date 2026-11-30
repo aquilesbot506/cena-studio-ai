@@ -138,7 +138,7 @@ function renderStage(){
     const pr=el('progress');pr.max=100;pr.value=P.progress||0;if(busy)wait.append(pr);
   }else if(wait)wait.remove();
   const vb=$('versions');vb.replaceChildren();
-  if(v.length>1)for(const [k,label] of v){const b=el('button',null,label);b.setAttribute('aria-pressed',k===current);b.onclick=()=>{current=k;renderStage()};vb.append(b)}
+  if(v.length>1)for(const [k,label] of v){const b=el('button',null,label);b.setAttribute('aria-pressed',k===current);b.onclick=()=>{current=k;renderStage();renderStrip()};vb.append(b)}
 }
 function timeline(){
   // The rendered timeline (manifest) when the selected version has one; otherwise the plan.
@@ -215,7 +215,7 @@ async function load(force){
   renderActions();renderStage();renderMeta();renderStrip();renderSide();
 }
 $('mode').onchange=()=>{$('mode').dataset.touched='1'};
-act($('again'),()=>{const r=P.auto_request||{};return post('/api/auto/'+PID,{...r,mode:$('mode').value,render:r.render||'preview',consent_text_ai:r.consent_text_ai!==false,consent_vision:r.consent_vision!==false})});
+act($('again'),()=>{const r=P.auto_request||{};return post('/api/auto/'+PID,{...r,mode:$('mode').value,render:r.render||'preview',consent_text_ai:r.consent_text_ai===true,consent_vision:r.consent_vision===true})});
 act($('doPreview'),()=>post('/api/projects/'+PID+'/preview'));
 act($('doExport'),()=>post('/api/projects/'+PID+'/export'));
 act($('cancel'),()=>post('/api/projects/'+PID+'/cancel'));
