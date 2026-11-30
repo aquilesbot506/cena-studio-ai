@@ -80,26 +80,8 @@ def change(p, **kw):
     with LOCK:
         obj=load(p); obj.update(kw); save(p,obj); return obj
 
-CURRENT={"project":None,"proc":None,"cancel":False}  # the FFmpeg job running now, for safe cancellation
-
-class Cancelled(RuntimeError):
-    pass
-
-def run(args, timeout=1800):
-    proc=subprocess.Popen(args,stdout=subprocess.PIPE,stderr=subprocess.PIPE)
-    mine=threading.current_thread().name=="render-worker"
-    if mine: CURRENT["proc"]=proc
-    try:
-        out,err=proc.communicate(timeout=timeout)
-    except subprocess.TimeoutExpired:
-        proc.kill(); proc.communicate(); raise RuntimeError("Tempo limite do FFmpeg excedido")
-    finally:
-        if mine: CURRENT["proc"]=None
-    if mine and CURRENT["cancel"]:
-        raise Cancelled("Cancelado pelo usuário")
-    if proc.returncode:
-        raise RuntimeError(err.decode(errors="replace")[-1600:])
-    return out
+from executor import run, Cancelled
+import executor
 
 def probe(path):
     data=json.loads(run(["ffprobe","-v","error","-show_streams","-show_format","-of","json",str(path)],60))
@@ -155,6 +137,9 @@ def validate_plan(plan, media, goal):
 def process(p, mode, finalize=True, candidate=False):
     if mode.startswith("motion:"):
         app.extensions["cena_motion_finalize"](p, mode.split(":",1)[1], THREADS)
+        return
+    if mode.startswith("motion-prep:"):
+        app.extensions["cena_motion_prepare"](p, mode.split(":",1)[1])
         return
     project=change(p,status="analyzing",progress=5,error="")
     media=[]
@@ -243,14 +228,18 @@ def worker():
         p=ROOT/pid
         if not (p/"project.json").is_file():
             TASKS.failed(tid,"projeto inexistente"); continue
-        CURRENT.update(project=pid,cancel=False)
+        executor.begin(pid)
         try:
-            if acquire_ffmpeg(ROOT, lambda: change(p,status="queued",error="",warning="Aguardando o worker HyperFrames liberar o processador.")):
+            def waiting():
+                executor.check()  # a cancel while waiting for the render slot ends the task immediately
+                change(p,status="queued",error="",warning="Aguardando o worker HyperFrames liberar o processador.")
+            if acquire_ffmpeg(ROOT, waiting):
                 change(p,warning="")
+            executor.check()
             process(p,mode)
             TASKS.done(tid)
         except Exception as e:
-            if not CURRENT["cancel"]:
+            if not executor.cancelled():
                 app.logger.exception("Processamento falhou")
                 change(p,status="error",error=str(e)[-1600:])
                 TASKS.failed(tid,e)
@@ -262,10 +251,13 @@ def worker():
                 if not load(p).get(c.name.split("-candidate")[0]+"_candidate"): c.unlink(missing_ok=True)
             obj=load(p); run_=obj.get("auto_run") or {}
             extra={"auto_run":{**run_,"status":"cancelled"}} if run_.get("status") in ("running","error") else {}
+            job=obj.get("motion_job") or {}
+            if mode.startswith("motion:") and job.get("id")==mode.split(":",1)[1] and job.get("status")=="finalizing":
+                job.update(status="cancelled",note="Junção da abertura cancelada."); extra["motion_job"]=job
             change(p,status="planned" if obj.get("plan") else "uploaded",progress=0,error="",warning="Processamento cancelado.",**extra)
             TASKS.failed(tid,"cancelado")
         finally:
-            CURRENT.update(project=None,cancel=False)
+            executor.end()
             release_ffmpeg()
 
 @app.get("/health")
@@ -335,15 +327,17 @@ def submit(pid,mode):
 def cancel(pid):
     """Cancel this project's queued tasks and stop its running FFmpeg job, if any."""
     p=pid_path(pid)
-    removed=TASKS.cancel_queued(p)
-    running=CURRENT["project"]==pid
-    if running:
-        CURRENT["cancel"]=True
-        proc=CURRENT["proc"]
-        if proc and proc.poll() is None: proc.terminate()
-    elif removed:
-        obj=load(p)
-        change(p,status="planned" if obj.get("plan") else "uploaded",progress=0,warning="Processamento cancelado.")
+    removed_modes=TASKS.cancel_queued(p)
+    removed=len(removed_modes)
+    running=executor.request_cancel(pid)
+    if removed and not running:
+        with LOCK:
+            obj=load(p); extra={}
+            job=obj.get("motion_job") or {}
+            if any(m=="motion:"+str(job.get("id")) for m in removed_modes) and job.get("status")=="finalizing":
+                job.update(status="cancelled",note="Junção da abertura cancelada."); extra["motion_job"]=job
+            if obj.get("pending_motion"): extra["pending_motion"]=None
+            change(p,status="planned" if obj.get("plan") else "uploaded",progress=0,warning="Processamento cancelado.",**extra)
     if not (running or removed): abort(409,"Nada em processamento neste projeto")
     return {"cancelled_queued":removed,"stopping_running":running}
 
@@ -366,20 +360,6 @@ def media_file(pid,kind):
                                        download_name=f"{kind}.mp4")
     return send_from_directory(p,kind+".mp4",as_attachment=(kind=="export"),conditional=True)
 
-# Startup recovery: work that was queued or running survives a restart (persistent queue).
-_requeued,_failed=TASKS.recover()
-for folder in ROOT.iterdir():
-    if (folder/"project.json").is_file():
-        try:
-            obj=load(folder)
-            if obj["status"] in ("queued","analyzing","rendering"):
-                if TASKS.pending_for(folder):
-                    change(folder,status="queued",progress=0,warning="Retomado automaticamente após reinício do Studio.")
-                else:
-                    change(folder,status="error",error="Processamento interrompido repetidamente. Execute novamente.")
-        except Exception: app.logger.exception("Falha na recuperação")
-threading.Thread(target=worker,daemon=True,name="render-worker").start()
-
 register_studio(app, ROOT, LOCK, pid_path, load, change, probe, run, TOKEN)
 app.extensions["cena_ffmpeg_queue"]=TASKS.qsize
 app.extensions["cena_tasks"]=TASKS
@@ -389,6 +369,48 @@ register_intelligence(app,ROOT,LOCK,pid_path,load,TOKEN)
 register_system(app,ROOT,TASKS,ai_settings,gateway)
 AUTO_CTX={"run":run,"change":change,"load":load,"process":process,"validate":validate_plan,"looks":LOOKS,"formats":FORMATS}
 register_auto(app,ROOT,LOCK,pid_path,load,change,TASKS,TOKEN)
+
+def kill_orphans():
+    """FFmpeg processes left by a crashed Studio process in this container (same PID namespace) would compete
+    for the CPU and write into work folders: stop any ffmpeg/ffprobe whose command line points at our data."""
+    me=os.getpid(); killed=0
+    for cmd in Path("/proc").glob("[0-9]*/cmdline"):
+        try:
+            pid=int(cmd.parent.name)
+            if pid==me: continue
+            parts=cmd.read_bytes().split(b"\0")
+            if parts and Path(parts[0].decode(errors="ignore")).name in ("ffmpeg","ffprobe") and str(ROOT).encode() in b" ".join(parts):
+                os.kill(pid,9); killed+=1
+        except (OSError,ValueError): pass
+    return killed
+
+def reconcile():
+    """Startup reconciliation between the task queue (SQLite) and project.json (P0-02)."""
+    for folder in ROOT.iterdir():
+        f=folder/"project.json"
+        if not f.is_file(): continue
+        try:
+            obj=load(folder); pending=TASKS.pending_for(folder); extra={}
+            job=obj.get("motion_job") or {}
+            if job.get("status")=="finalizing" and "motion:"+job["id"] not in pending:
+                if (folder/"motion"/job["id"]/"motion.mp4").is_file():
+                    TASKS.put((folder,"motion:"+job["id"])); pending.append("motion:"+job["id"])
+                else:
+                    job.update(status="error",error="Abertura entregue não encontrada após reinício."); extra["motion_job"]=job
+            if obj["status"] in ("queued","analyzing","rendering"):
+                if pending:
+                    extra.update(status="queued",progress=0,warning="Retomado automaticamente após reinício do Studio.")
+                else:
+                    extra.update(status="error",error="Processamento interrompido sem tarefa pendente. Execute novamente.")
+            if extra: change(folder,**extra)
+        except Exception: app.logger.exception("Falha na reconciliação")
+
+# Start-up order matters (P0-01): every extension and context is registered above; only now recover the
+# queue and start consuming it.
+kill_orphans()
+_requeued,_failed=TASKS.recover()
+reconcile()
+threading.Thread(target=worker,daemon=True,name="render-worker").start()
 
 if __name__=="__main__":
     app.run(host="127.0.0.1",port=8080,threaded=True)

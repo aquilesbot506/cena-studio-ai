@@ -117,6 +117,18 @@ def wait(pid, timeout=240):
         time.sleep(0.5)
     raise TimeoutError(pid)
 
+def motion_ready(pid, timeout=120):
+    """Manual openings are prepared by the FFmpeg queue before they can be claimed."""
+    for _ in range(int(timeout / 0.2)):
+        st = client.get(f"/api/creative/{pid}", headers=AUTH).get_json().get("motion_job", {}).get("status")
+        if st != "preparing": break
+        time.sleep(0.2)
+    import gate as _g
+    for _ in range(100):
+        if _g.state()["owner"] is None and studio.TASKS.qsize() == 0: break
+        time.sleep(0.05)
+    return st
+
 def probe(path):
     out = subprocess.run(["ffprobe", "-v", "error", "-show_entries", "format=duration:stream=width,height,codec_name",
                           "-of", "json", str(path)], capture_output=True, check=True)
@@ -406,12 +418,14 @@ if r.status_code != 404:
     check("credencial do worker não acessa projetos", client.get("/api/projects", headers=BW).status_code == 403)
     check("credencial do worker não acessa o painel", client.get("/", headers=BW).status_code == 403)
     check("credencial inválida recusada", client.get("/api/studio/worker", headers={"Authorization": "Bearer x" * 3}).status_code == 403)
+    env_pw = {**os.environ, "CENA_STUDIO_WORKER_PASSWORD_B64": base64.b64encode(PASSWORD.encode()).decode()}
     env = {**os.environ, "CENA_STUDIO_WORKER_TOKEN": wtoken}
     env.pop("CENA_STUDIO_WORKER_PASSWORD_B64", None)
+
     logs = []
     for _ in range(4):  # oldest queued job first: drain until this project's opening is delivered
         w = subprocess.run([sys.executable, str(REPO / "scripts" / "motion_worker.py"), "--url", f"http://127.0.0.1:{http.server_port}",
-                            "--gsap", str(tools / "gsap.min.js"), "--cli", str(cli), "--once"], env=env, capture_output=True, text=True, timeout=300)
+                            "--gsap", str(tools / "gsap.min.js"), "--cli", str(cli), "--once"], env=env_pw, capture_output=True, text=True, timeout=300)
         logs.append(w.stdout[-200:] + w.stderr[-200:])
         if client.get(f"/api/creative/{pid6}", headers=AUTH).get_json()["motion_job"]["status"] != "queued": break
     for _ in range(600):  # the joined final video is produced by the FFmpeg queue after the upload
@@ -422,7 +436,7 @@ if r.status_code != 404:
           (obj["motion_job"]["duration"], obj["motion_job"].get("full_duration")))
     final = DATA / pid6 / "motion" / obj["motion_job"]["id"] / "final.mp4"
     fd = float(probe(final)["format"]["duration"]) if final.is_file() else 0
-    check("vídeo final = abertura + restante, duração completa", abs(fd - obj["motion_job"]["full_duration"]) < 0.5, fd)
+    check("vídeo final = abertura + restante, duração completa", abs(fd - obj["motion_job"]["full_duration"]) < 0.5, (fd, obj["motion_job"], obj.get("status"), obj.get("error")))
     dl = (obj.get("deliverable") or {}).get("preview", {})
     check("manifesto de entrega aponta para o vídeo final aprovado", dl.get("source") == "hyperframes" and dl.get("qc_passed"), dl)
     served = client.get(f"/api/projects/{pid6}/media/preview", headers=AUTH)
@@ -437,6 +451,10 @@ if r.status_code != 404:
 
     # Retention: only unreferenced generated files go; current/delivered artifacts and originals stay.
     before_orig = sorted(x.name for x in (DATA / pid6 / "originals").iterdir())
+    import gate as _g2
+    _g2._state["owner"] = "ffmpeg"
+    check("limpeza recusada com processamento ativo", client.post("/api/system/cleanup", headers=HDR).status_code == 409)
+    _g2.release_ffmpeg()
     prev = client.get("/api/system/cleanup", headers=AUTH).get_json()
     check("limpeza encontra arquivos gerados sem uso", prev["items"] > 0, prev)
     r = client.post("/api/system/cleanup", headers=HDR).get_json()
@@ -452,6 +470,7 @@ if r.status_code != 404:
     check("nova prévia FFmpeg aposenta a entrega anterior", "preview" not in (obj.get("deliverable") or {}), obj.get("deliverable"))
     # Opening made over an outdated base: the preview is re-rendered while the worker holds the job.
     r = client.post("/api/studio/jobs", headers=HDR, json={"project": pid6, "source": "preview", "title": "Versão antiga"})
+    check("abertura manual preparada pela fila FFmpeg (não no request)", r.get_json().get("status") == "preparing" and motion_ready(pid6) == "queued", r.data[:200])
     j = client.post("/api/studio/claim", headers=HDR).get_json()
     check("job da abertura reservado", j and j["project"] == pid6, j)
     client.post(f"/api/projects/{pid6}/preview", headers=HDR)          # waits for the motion slot (gate)
@@ -469,6 +488,7 @@ if r.status_code != 404:
     slow.write_text(f"#!/bin/sh\ntouch {tools}/slow-started\nsleep 60\ncp footage.mp4 \"$4\"\n"); slow.chmod(0o755)
     wait(pid6, 400)
     client.post("/api/studio/jobs", headers=HDR, json={"project": pid6, "source": "preview", "title": "Cancelar"})
+    motion_ready(pid6)
     http2 = make_server("127.0.0.1", 0, studio.app, threaded=True)
     threading.Thread(target=http2.serve_forever, daemon=True).start()
     wp = subprocess.Popen([sys.executable, str(REPO / "scripts" / "motion_worker.py"), "--url", f"http://127.0.0.1:{http2.server_port}",
@@ -477,11 +497,17 @@ if r.status_code != 404:
     for _ in range(200):
         if (tools / "slow-started").exists(): break
         time.sleep(0.1)
-    jid = client.get(f"/api/creative/{pid6}", headers=AUTH).get_json()["motion_job"]["id"]
+    mj = studio.load(DATA / pid6)["motion_job"]; jid = mj["id"]
+    check("bundle com credencial do worker exige a reserva", client.get(f"/api/studio/jobs/{pid6}/{jid}/bundle", headers=BW).status_code == 409)
+    check("bundle com reserva vigente liberado", client.get(f"/api/studio/jobs/{pid6}/{jid}/bundle", headers={**BW, "X-Lease-Token": mj["lease_token"]}).status_code == 200)
     t_cancel = time.time()
     r = client.post(f"/api/studio/jobs/{pid6}/{jid}/cancel", headers=HDR)
+    st_now = client.get(f"/api/creative/{pid6}", headers=AUTH).get_json()["motion_job"]["status"]
+    import gate as _g
+    check("cancelamento mantém CPU reservada até o worker parar (cancelling)", st_now == "cancelling" and _g.motion_running(DATA), st_now)
     try: out, _ = wp.communicate(timeout=30)
     except subprocess.TimeoutExpired: wp.kill(); out = "timeout"
+    check("worker confirma parada e libera a reserva", not _g.motion_running(DATA))
     check("cancelar abertura em execução interrompe o worker", r.status_code == 200 and time.time() - t_cancel < 15
           and "revogada" in out and client.get(f"/api/creative/{pid6}", headers=AUTH).get_json()["motion_job"]["status"] == "cancelled", (r.status_code, out[-300:]))
     http2.shutdown()
@@ -501,6 +527,30 @@ obj = wait(pc)
 check("cancelar processamento FFmpeg", r.status_code == 200 and obj["status"] in ("planned", "ready") and "cancelado" in (obj.get("warning") or "").lower()
       and (DATA / pc / "export.mp4").stat().st_mtime_ns == stamp and not list((DATA / pc).glob("work-*")), (r.status_code, obj["status"], obj.get("warning")))
 check("cancelar sem processamento → 409", client.post(f"/api/projects/{pc}/cancel", headers=HDR).status_code == 409)
+import gate as _g3
+_g3._state["owner"] = "maintenance"          # hold the slot: the task will be waiting for the gate
+client.post(f"/api/projects/{pc}/export", headers=HDR)
+time.sleep(1.5)
+r = client.post(f"/api/projects/{pc}/cancel", headers=HDR)
+_g3._state["owner"] = None
+obj = wait(pc)
+check("cancelar enquanto espera o gate", r.status_code == 200 and "cancelado" in (obj.get("warning") or "").lower() and obj["status"] != "error", (obj["status"], obj.get("warning")))
+import auto as _auto2
+real_qc = _auto2.qc
+def slow_qc(*a, **k):
+    studio.executor.run(["sleep", "5"])  # a long Reviewer step, cancellable like the real ffmpeg checks
+    return real_qc(*a, **k)
+_auto2.qc = slow_qc
+stamp = (DATA / pc / "export.mp4").stat().st_mtime_ns
+client.post(f"/api/auto/{pc}", headers=HDR, json={"mode": "commercial", "render": "export"})
+for _ in range(600):
+    o = client.get(f"/api/creative/{pc}", headers=AUTH).get_json()
+    if any(s_["agent"] == "reviewer" and s_["status"] == "running" for s_ in (o.get("auto_run") or {}).get("steps", [])): break
+    time.sleep(0.1)
+r = client.post(f"/api/projects/{pc}/cancel", headers=HDR)
+obj = wait(pc); _auto2.qc = real_qc
+check("cancelar durante o Reviewer não publica", r.status_code == 200 and obj["auto_run"]["status"] == "cancelled"
+      and (DATA / pc / "export.mp4").stat().st_mtime_ns == stamp, (obj["auto_run"]["status"], obj["status"]))
 
 server.shutdown()
 print()

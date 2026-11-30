@@ -25,6 +25,7 @@ import math
 import os
 import re
 import subprocess
+import executor
 import time
 import uuid
 from flask import Blueprint, abort, jsonify, request
@@ -84,6 +85,7 @@ class Run:
         self.change(self.p, auto_run=self.data, **extra)
 
     def start(self, agent):
+        executor.check()  # a cancel between stages stops before the next agent runs
         self.step(agent).update(status="running", started=time.time()); self.save()
 
     def finish(self, agent, status="done", summary="", output=None):
@@ -126,10 +128,10 @@ def qc(path, expected_duration, expected_size, goal=None):
     """Reviewer checks on the rendered file. Returns (ok, findings). Findings start with "Falha:" (blocks
     publication) or "Alerta:" (informative, does not block)."""
     findings, ok = [], True
-    pr = subprocess.run(["ffprobe", "-v", "error", "-show_entries", "format=duration:stream=codec_type,codec_name,width,height",
-                         "-of", "json", str(path)], capture_output=True, timeout=60)
-    if pr.returncode: return False, ["Falha: ffprobe não conseguiu ler o arquivo."]
-    info = json.loads(pr.stdout or b"{}")
+    code, out, _ = executor.run_capture(["ffprobe", "-v", "error", "-show_entries", "format=duration:stream=codec_type,codec_name,width,height",
+                                         "-of", "json", str(path)], 60)
+    if code: return False, ["Falha: ffprobe não conseguiu ler o arquivo."]
+    info = json.loads(out or b"{}")
     streams = info.get("streams", [])
     v = next((s for s in streams if s.get("codec_type") == "video"), None)
     dur = float(info.get("format", {}).get("duration", 0) or 0)
@@ -143,11 +145,10 @@ def qc(path, expected_duration, expected_size, goal=None):
         ok = False; findings.append(f"Falha: duração {dur:.1f}s bem abaixo do pedido ({goal}s): filmagem insuficiente ou plano curto.")
     if not any(s.get("codec_type") == "audio" for s in streams):
         ok = False; findings.append("Falha: sem faixa de áudio.")
-    r = subprocess.run(["ffmpeg", "-nostdin", "-hide_banner", "-xerror", "-threads", "1", "-i", str(path),
-                        "-vf", "scale=160:-2,blackdetect=d=0.4:pix_th=0.08,freezedetect=n=0.003:d=2", "-af", "volumedetect", "-f", "null", "-"],
-                       capture_output=True, timeout=900)
-    log = r.stderr.decode(errors="replace")
-    if r.returncode:
+    rc, _, err = executor.run_capture(["ffmpeg", "-nostdin", "-hide_banner", "-xerror", "-threads", "1", "-i", str(path),
+                                       "-vf", "scale=160:-2,blackdetect=d=0.4:pix_th=0.08,freezedetect=n=0.003:d=2", "-af", "volumedetect", "-f", "null", "-"], 900)
+    log = err.decode(errors="replace")
+    if rc:
         return False, findings + ["Falha: decodificação incompleta: " + log.strip().splitlines()[-1][:160] if log.strip() else "Falha: decodificação incompleta."]
     blacks = re.findall(r"black_start:([\d.]+) black_end:([\d.]+)", log)
     if blacks:
@@ -391,6 +392,7 @@ def run_auto(app, root, p, project, media, ctx):
         tracker.start("reviewer")
         candidate = p / f"{target}-candidate.mp4"
         ok, findings = qc(candidate, plan["duracao"], (w, h), goal)
+        executor.check()  # never publish after a cancel
         if ok:
             candidate.replace(p / f"{target}.mp4")
             dl = dict(load_obj(p).get("deliverable") or {}); dl.pop(target, None)
@@ -436,7 +438,19 @@ def tidy_tail(plan, media, lo):
     while len(cuts) > 1 and cuts[-1]["duracao"] < lo:
         last, prev = cuts[-1], cuts[-2]
         room = by_id[prev["arquivo"]]["duration"] - (prev["inicio"] + prev["duracao"])
-        if room + 1e-3 < last["duracao"]: break
+        if room + 1e-3 < last["duracao"]:
+            # No room to extend the previous cut: lengthen the last cut backwards within its own clip.
+            src = by_id[last["arquivo"]]["duration"]
+            want = min(lo, src)
+            if want > last["duracao"]:
+                before = last["duracao"]
+                end = min(src, last["inicio"] + last["duracao"])
+                last["inicio"] = round(max(0.0, end - want), 3); last["duracao"] = round(end - last["inicio"], 3)
+                if last["duracao"] < want and src >= want: last["inicio"] = round(src - want, 3); last["duracao"] = round(want, 3)
+                # Keep the total length: take the added time from the previous cut when it can spare it.
+                added = last["duracao"] - before
+                if prev["duracao"] - added >= lo: prev["duracao"] = round(prev["duracao"] - added, 3)
+            break
         prev["duracao"] = round(prev["duracao"] + last["duracao"], 3)
         cuts.pop()
     return plan

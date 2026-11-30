@@ -28,7 +28,7 @@ def motion_running(root):
         try: job = json.loads(f.read_text(encoding="utf-8")).get("motion_job", {})
         except (OSError, ValueError): continue
         until = job.get("lease_until", job.get("heartbeat", job.get("claimed", 0)) + MOTION_LEASE)
-        if job.get("status") == "running" and now < until:
+        if job.get("status") in ("running", "cancelling") and now < until:
             return True
     return False
 
@@ -40,7 +40,7 @@ def acquire_ffmpeg(root, on_wait=None, poll=5):
     try:
         while True:
             with LOCK:
-                if not motion_running(root):
+                if _state["owner"] is None and not motion_running(root):
                     _state.update(owner="ffmpeg", since=time.time())
                     return time.time() - start
             if on_wait: on_wait()
@@ -59,9 +59,22 @@ def ffmpeg_active():
         return _state["owner"] == "ffmpeg" or _state["ffmpeg_waiting"]
 
 
+def try_maintenance(root, queued_ffmpeg, work):
+    """Run `work()` holding the render slot exclusively (no FFmpeg, no HyperFrames, nothing queued).
+    Returns (True, result) or (False, None) when busy."""
+    with LOCK:
+        if _state["owner"] or _state["ffmpeg_waiting"] or queued_ffmpeg() or motion_running(root):
+            return False, None
+        _state.update(owner="maintenance", since=time.time())
+    try:
+        return True, work()
+    finally:
+        with LOCK: _state.update(owner=None, since=0.0)
+
+
 def try_claim_motion(root, queued_ffmpeg, claim):
     """Run `claim()` only if the render slot is free. Returns claim()'s result, or None when refused."""
     with LOCK:
-        if _state["owner"] == "ffmpeg" or _state["ffmpeg_waiting"] or queued_ffmpeg() or motion_running(root):
+        if _state["owner"] or _state["ffmpeg_waiting"] or queued_ffmpeg() or motion_running(root):
             return None
         return claim()

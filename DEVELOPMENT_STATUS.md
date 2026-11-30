@@ -3,8 +3,8 @@
 Atualizado: 2026-11-29 · Responsável nesta sessão: Claude (agente de desenvolvimento)
 
 ## Versão
-- **main publicada:** 0.4.0 (commit 92375ac) — inalterada até homologação.
-- **Servidor (produção):** 0.5.0 rodando a partir da branch `dev/v0.5.0` (publicada no GitHub). Backup antes da troca: `/mnt/cena-arquivos/backups/cena-studio-ai/studio_data-v0.4.0-20261129-2347.tar.gz` (+ `.env` 600).
+- **main publicada:** 0.4.0 (commit 92375ac) — inalterada até o parecer final do arquiteto sobre a 0.5.1.
+- **Servidor (produção):** 0.5.1 rodando a partir da branch `dev/v0.5.1` (contém 0.4.1 e 0.5.0). Dados em /mnt/cena-arquivos/cena-studio-ai/data. Backup antes da troca: `/mnt/cena-arquivos/backups/cena-studio-ai/studio_data-v0.4.0-20261129-2347.tar.gz` (+ `.env` 600).
 - Para voltar à 0.4.0: `git checkout main && docker compose up -d --build` (o volume é compatível; projetos novos ignoram campos extras).
 
 ## Concluído (validado localmente com tests/smoke_test.py e navegador headless)
@@ -49,6 +49,12 @@ Aprovou conceitualmente 0.4.1 e 0.5.0 condicionado a testes reais. Aplicado: tra
 3. Após o usuário confirmar que tudo abre normalmente, o volume antigo pode ser removido (requer autorização explícita).
 4. Rede do OmniRoute: ligação atual sobrevive a rebuilds/reinícios, não a recriação do container OmniRoute (criado por `docker run`). Definitivo exige alterar o comando de criação do OmniRoute — pedir autorização.
 5. Localizar EDIT-IA-PRO.zip / Archive(1).zip / Archive 2.zip e checar licenças antes de importar SFX/fontes (pasta ~/EDIT-IA-PRO existe no Mac).
+
+## v0.5.1 Production Stability — implementada (dev/v0.5.1)
+Fila SQLite WAL com retomada; reconciliação fila×projetos no início; encerramento de FFmpeg órfãos; fencing token (lease) e estado cancelling; credencial exclusiva do worker; executor cancelável para todo subprocesso; cancelamento no painel e no Motion Studio; HyperFrames só na janela de 4 s + junção FFmpeg na fila; manifesto de entrega (run_id, plan_sha) e Reviewer no MP4 final; proteção contra abertura sobre versão desatualizada; base sem título duplicado; limpeza com reserva de manutenção.
+Testes reais: Social com marca (Test 01, 8 clipes) 7 min do início ao fim, final com abertura publicado; Commercial com exportação 1080x1920 (Teste 02) 2 min 54 s; abertura de 4 s em 1 min 41 s (antes 7 min 52 s para 30 s), pico 1,3 GB.
+Pendente fora do código: usuário rodar `bash deploy/install-worker.sh` para trocar a senha do worker pela credencial exclusiva (a política da ferramenta de automação impede o agente de executar comandos que tocam credenciais).
+Próximo: medir sincronismo A/V no Reviewer (P1-09); migrar execuções/artefatos para o SQLite com checkpoints por etapa (P1-03); depois 0.5.2 Music Intelligence.
 
 ## Escopo acordado da v0.5.1 (Production Stability)
 Migrar armazenamento para /mnt/cena-arquivos/cena-studio-ai/{data,worker-tmp,backups}; worker systemd homologado; fencing token por lease (job_id, worker_id, lease_token, expires); fila SQLite WAL com checkpoints e retomada; manifesto de entrega (artefato final aprovado, inclusive MP4 com Motion) e Reviewer sobre ele; credencial exclusiva do worker; cancelamento de processos; retenção e limpeza de snapshots/candidatos; relatório Vision por run_id; alertas x falhas no Reviewer; tolerância de duração configurável; estado superseded também nos fluxos manuais.

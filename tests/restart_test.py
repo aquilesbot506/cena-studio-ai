@@ -85,13 +85,25 @@ for _ in range(300):
     time.sleep(0.1)
 check("render em andamento antes da queda", st["status"] == "rendering", st["status"])
 proc.send_signal(signal.SIGKILL); proc.wait()
-for _cmd in Path("/proc").glob("[0-9]*/cmdline"):  # orphaned ffmpeg children of the killed Studio (no pkill in slim images)
-    try:
-        if str(DATA / pid).encode() in _cmd.read_bytes(): os.kill(int(_cmd.parent.name), signal.SIGKILL)
-    except (OSError, ValueError): pass
+def orphans():
+    n = set()
+    for _cmd in Path("/proc").glob("[0-9]*/cmdline"):
+        try:
+            parts = _cmd.read_bytes().split(b"\0")
+            if Path(parts[0].decode()).name == "ffmpeg" and str(DATA).encode() in b" ".join(parts): n.add(int(_cmd.parent.name))
+        except (OSError, ValueError, IndexError): pass
+    return n
+old_orphans = orphans()
+check("existem FFmpeg órfãos do Studio morto (cenário real)", len(old_orphans) > 0, old_orphans)
 
 port2 = free_port()
 proc2 = start(port2)
+def _alive(pid_):
+    try:
+        st_ = Path(f"/proc/{pid_}/stat").read_text().split(")")[-1].split()[0]
+        return st_ != "Z"
+    except OSError: return False
+check("o próprio Studio encerra os órfãos ao iniciar", not any(_alive(x) for x in old_orphans), [x for x in old_orphans if _alive(x)])
 st = json.loads((DATA / pid / "project.json").read_text())
 check("após reinício o projeto volta para a fila", st["status"] in ("queued", "analyzing", "rendering"), (st["status"], st.get("warning"), st.get("error")))
 for _ in range(1200):
@@ -103,6 +115,42 @@ out = subprocess.run(["ffprobe", "-v", "error", "-show_entries", "format=duratio
                      capture_output=True, text=True).stdout.strip()
 check("exportação íntegra após retomada", out and abs(float(out) - 40) < 1, out)
 proc2.terminate(); proc2.wait()
+
+# --- Crash between "finalizing" in project.json and the queue insert (P0-02): reconciliation re-queues it.
+sys.path.insert(0, str(REPO))
+pj = DATA / pid / "project.json"
+obj = json.loads(pj.read_text())
+jid = "a" * 32
+mdir = DATA / pid / "motion" / jid; mdir.mkdir(parents=True)
+os.link(DATA / pid / "export.mp4", mdir / "base.mp4")
+subprocess.run(["ffmpeg", "-v", "error", "-y", "-i", str(mdir / "base.mp4"), "-t", "4", "-c:v", "libx264", "-preset", "ultrafast",
+                "-pix_fmt", "yuv420p", "-r", "30", "-c:a", "aac", "-ar", "48000", "-ac", "2", str(mdir / "motion.mp4")], check=True)
+obj["motion_job"] = {"id": jid, "status": "finalizing", "source": "export", "width": 1920, "height": 1080, "duration": 4.0,
+                     "full_duration": 40.0, "created": time.time(), "title": "x", "style": "minimal"}
+pj.write_text(json.dumps(obj))
+# --- and an automatic run queued in SQLite while the Studio is down.
+from taskqueue import TaskQueue
+obj2_id = pid  # same project: the auto task runs after the finalization (queue order)
+port3 = free_port()
+proc3 = start(port3)
+for _ in range(1500):
+    o = json.loads(pj.read_text())
+    if o["motion_job"]["status"] not in ("finalizing",) and o["status"] not in ("queued", "rendering", "analyzing"): break
+    time.sleep(0.2)
+check("finalização órfã reenfileirada e publicada após reinício", o["motion_job"]["status"] == "ready"
+      and (o.get("deliverable") or {}).get("export", {}).get("job") == jid, (o["motion_job"].get("status"), o.get("deliverable")))
+proc3.terminate(); proc3.wait()
+TaskQueue(DATA / "_studio" / "queue.db").put((DATA / pid, "auto"))
+o = json.loads(pj.read_text()); o["status"] = "queued"; o["auto_request"] = {"mode": "cinematic", "render": "preview"}; pj.write_text(json.dumps(o))
+port4 = free_port()
+proc4 = start(port4)
+for _ in range(1500):
+    o = json.loads(pj.read_text())
+    if (o.get("auto_run") or {}).get("status") in ("done", "rejected", "partial", "error", "cancelled") and o["status"] not in ("queued", "rendering", "analyzing"): break
+    time.sleep(0.2)
+check("tarefa automática enfileirada sobrevive ao reinício e conclui (contexto pronto antes do worker)",
+      (o.get("auto_run") or {}).get("status") == "done", ((o.get("auto_run") or {}).get("status"), o["status"], o.get("error")))
+proc4.terminate(); proc4.wait()
 print()
 print("OK" if not FAILED else "FALHAS: " + ", ".join(FAILED))
 sys.exit(1 if FAILED else 0)

@@ -145,10 +145,9 @@ while True:
         try: execute(job)
         except Exception as e:
             print("Falha:",str(e),flush=True)
-            if REVOKED.is_set(): print("Tarefa cancelada no Studio; nada a registrar.",flush=True)
-            else:
-              try: post("/api/studio/jobs/"+job["project"]+"/"+job["id"]+"/error",{"error":str(e)})
-              except Exception as notify: print("Falha ao registrar erro:",str(notify),flush=True)
+            # Always report: after a cancel this confirms the render stopped, which releases the CPU reservation.
+            try: post("/api/studio/jobs/"+job["project"]+"/"+job["id"]+"/error",{"error":str(e)})
+            except Exception as notify: print("Falha ao registrar erro:",str(notify),flush=True)
         LEASE.clear()
     if args.once: break
     if not job: time.sleep(5)

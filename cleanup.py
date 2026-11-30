@@ -49,6 +49,12 @@ def run(root):
         try:
             shutil.rmtree(path) if path.is_dir() else path.unlink()
             removed += 1; freed += size
-        except OSError:
+            if path.name.endswith("-candidate.mp4"):
+                # Keep project flags truthful: the rejected video is gone.
+                f = path.parent / "project.json"
+                obj = json.loads(f.read_text(encoding="utf-8"))
+                obj[path.name.split("-candidate")[0] + "_candidate"] = False
+                tmp = path.parent / "project.tmp"; tmp.write_text(json.dumps(obj, ensure_ascii=False, indent=2), encoding="utf-8"); tmp.replace(f)
+        except (OSError, ValueError):
             pass
     return removed, freed

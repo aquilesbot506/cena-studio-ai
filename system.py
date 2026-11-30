@@ -110,7 +110,13 @@ def register(app, root, tasks, settings_fn, gateway_fn):
     @bp.post("/api/system/cleanup")
     def cleanup_run():
         import cleanup
-        removed, freed = cleanup.run(root)
+        from gate import try_maintenance
+        # Exclusive maintenance reservation: no render can start while files are removed, and the list is
+        # recomputed inside the reservation (no check-then-use window).
+        ok, res = try_maintenance(root, tasks.qsize, lambda: cleanup.run(root))
+        if not ok:
+            return jsonify({"error": "Há processamento ativo ou na fila. Tente novamente quando o Studio estiver ocioso."}), 409
+        removed, freed = res
         return jsonify({"removed": removed, "bytes": freed})
 
     app.register_blueprint(bp)

@@ -121,7 +121,7 @@ def register(app, root, lock, pid_path, load, change, probe, run, csrf):
         for f in root.glob("*/project.json"):
             p = f.parent
             item = load(p).get("motion_job", {})
-            if item.get("status") == "running" and item.get("lease_until", now + 1) < now:
+            if item.get("status") in ("running", "cancelling") and item.get("lease_until", now + 1) < now:
                 item.update(status="expired", error="Reserva expirada sem resultado do worker.")
                 change(p, motion_job=item, **finish_auto(p, item["id"], "motion_failed", "Abertura HyperFrames expirou sem resultado."))
 
@@ -239,7 +239,7 @@ def register(app, root, lock, pid_path, load, change, probe, run, csrf):
         with lock:
             obj=load(p)
             previous=obj.get("motion_job",{})
-            if previous.get("status")=="queued" or (previous.get("status")=="running" and time.time()-previous.get("heartbeat",previous.get("claimed",0))<LEASE):
+            if previous.get("status") in ("preparing","queued","finalizing") or (previous.get("status") in ("running","cancelling") and time.time()<previous.get("lease_until",previous.get("heartbeat",previous.get("claimed",0))+LEASE)):
                 abort(409,"Já existe uma tarefa Motion neste projeto")
             if obj["status"] in ("queued","analyzing","rendering") and not after_render: abort(409,"Aguarde o FFmpeg")
             base=p/(source+".mp4")
@@ -274,21 +274,37 @@ def register(app, root, lock, pid_path, load, change, probe, run, csrf):
                 os.link(base,folder/"base.mp4")
                 meta=probe(folder/"base.mp4")
                 window=round(min(meta["duration"],OPENING_WINDOW),3)
-                run(["ffmpeg","-nostdin","-v","error","-y","-threads","1","-i",str(folder/"base.mp4"),"-t",str(window),
-                     "-c:v","libx264","-preset","veryfast","-crf","16","-pix_fmt","yuv420p","-r","30",
-                     "-c:a","aac","-ar","48000","-ac","2","-threads","1",str(folder/"footage.mp4")],120)
                 if logo: shutil.copyfile(logo,folder/"logo.png")
                 (folder/"index.html").write_text(composition(meta["width"],meta["height"],window,
                     title,subtitle,color,style,bool(logo)),encoding="utf-8")
-                job={"id":jid,"status":"queued","source":source,"style":style,"title":title,
+                job={"id":jid,"status":"preparing","source":source,"style":style,"title":title,
                      "width":meta["width"],"height":meta["height"],"duration":window,"full_duration":meta["duration"],
                      "created":time.time()}
                 change(p,motion_job=job)
+                if after_render:
+                    prepare(p,jid)  # already inside the FFmpeg worker (automatic run / pending base)
+                else:
+                    app.extensions["cena_tasks"].put((p,"motion-prep:"+jid))
             except Exception:
                 shutil.rmtree(folder,ignore_errors=True); raise
         return job
 
     app.extensions["cena_motion_enqueue"]=enqueue
+
+    def prepare(p, jid):
+        """FFmpeg work: cut the opening window that HyperFrames will animate, then make the job claimable."""
+        item=load(p).get("motion_job",{})
+        if item.get("id")!=jid or item.get("status")!="preparing": return
+        folder=p/"motion"/jid
+        run(["ffmpeg","-nostdin","-v","error","-y","-threads","1","-i",str(folder/"base.mp4"),"-t",str(item["duration"]),
+             "-c:v","libx264","-preset","veryfast","-crf","16","-pix_fmt","yuv420p","-r","30",
+             "-c:a","aac","-ar","48000","-ac","2","-threads","1",str(folder/"footage.mp4")],120)
+        with lock:
+            item=load(p).get("motion_job",{})
+            if item.get("id")==jid and item.get("status")=="preparing":
+                item.update(status="queued"); change(p,motion_job=item)
+
+    app.extensions["cena_motion_prepare"]=prepare
 
     def finalize(p, jid, threads="2"):
         """FFmpeg queue task: opening (HyperFrames) + rest of the snapshot → final.mp4, Reviewer, delivery manifest."""
@@ -303,6 +319,20 @@ def register(app, root, lock, pid_path, load, change, probe, run, csrf):
              "-threads",threads,"-c:a","aac","-ar","48000","-ac","2","-movflags","+faststart"]
         norm_v=f"fps=30,scale={w}:{h},setsar=1,format=yuv420p"; norm_a="aresample=48000,aformat=channel_layouts=stereo"
         change(p,status="rendering",progress=90)
+        try:
+            _join(p,jid,item,folder,out,window,full,w,h,enc,norm_v,norm_a,threads)
+            _publish(p,jid,out,folder,full,w,h)
+        except Exception as e:
+            import executor
+            if executor.cancelled(): raise
+            with lock:
+                item=load(p).get("motion_job",{})
+                if item.get("id")==jid:
+                    item.update(status="error",error="Falha ao juntar a abertura: "+str(e)[-300:])
+                    change(p,motion_job=item,**finish_auto(p,jid,"motion_failed","Falha ao juntar a abertura ao vídeo."))
+            raise
+
+    def _join(p,jid,item,folder,out,window,full,w,h,enc,norm_v,norm_a,threads):
         if full-window>0.1:
             run(["ffmpeg","-nostdin","-v","error","-y","-filter_complex_threads",threads,"-i",str(folder/"motion.mp4"),
                  "-ss",str(window),"-i",str(folder/"base.mp4"),"-filter_complex",
@@ -310,7 +340,11 @@ def register(app, root, lock, pid_path, load, change, probe, run, csrf):
                  "-map","[v]","-map","[a]",*enc,str(out)],3600)
         else:
             run(["ffmpeg","-nostdin","-v","error","-y","-i",str(folder/"motion.mp4"),"-vf",norm_v,"-af",norm_a,*enc,str(out)],3600)
+
+    def _publish(p,jid,out,folder,full,w,h):
+        from auto import qc
         ok,findings=qc(out,full,(w,h))
+        import executor; executor.check()  # never publish after a cancel
         with lock:
             obj=load(p); item=obj.get("motion_job",{})
             if item.get("id")!=jid: out.unlink(missing_ok=True); return
@@ -328,7 +362,10 @@ def register(app, root, lock, pid_path, load, change, probe, run, csrf):
                 out.replace(folder/"final.mp4")
                 item.update(status="ready",finished=time.time(),qc=findings)
                 deliverable=dict(obj.get("deliverable") or {})
+                import hashlib
                 deliverable[item["source"]]={"source":"hyperframes","artifact":f"motion/{jid}/final.mp4","job":jid,
+                                             "run_id":(obj.get("auto_run") or {}).get("id"),
+                                             "plan_sha":hashlib.sha256(json.dumps(obj.get("plan"),sort_keys=True).encode()).hexdigest()[:16],
                                              "qc_passed":True,"qc":findings,"at":time.time()}
                 change(p,motion_job=item,deliverable=deliverable,**state,
                        **finish_auto(p,jid,"done","Vídeo final com abertura HyperFrames aprovado e publicado."))
@@ -388,17 +425,25 @@ def register(app, root, lock, pid_path, load, change, probe, run, csrf):
     def cancel(pid,jid):
         p=pid_path(pid)
         with lock:
-            item=job_check(p,jid,("queued","running"))
-            # Revoking the lease stops a running worker: its next heartbeat is refused and it kills the render.
-            item.update(status="cancelled",lease_token="",lease_until=0)
-            change(p,motion_job=item,**finish_auto(p,jid,"partial","Abertura HyperFrames cancelada; vídeo FFmpeg aprovado permanece."))
+            item=job_check(p,jid,("preparing","queued","running"))
+            if item["status"]=="running":
+                # Publishing is revoked now, but the CPU stays reserved until the worker confirms it stopped
+                # (P0-03): heartbeats are refused, the worker kills the render and reports, then → cancelled.
+                item.update(status="cancelling",cancel_requested=time.time())
+                change(p,motion_job=item)
+            else:
+                item.update(status="cancelled",lease_token="",lease_until=0)
+                change(p,motion_job=item,**finish_auto(p,jid,"partial","Abertura HyperFrames cancelada; vídeo FFmpeg aprovado permanece."))
         return jsonify(item)
 
     @bp.get("/api/studio/jobs/<pid>/<jid>/bundle")
     def bundle(pid,jid):
         p=pid_path(pid)
         with lock:
-            job_check(p,jid,("queued","running","ready","error","cancelled"))
+            if request.headers.get("Authorization","").startswith("Bearer "):
+                job_check(p,jid,("running",),lease=True)  # the worker credential only reaches its reserved job
+            else:
+                job_check(p,jid,("queued","running","ready","error","cancelled","finalizing","rejected"))
         folder=p/"motion"/jid
         # Archive contains only app-generated HTML and normalized project media.
         temp=tempfile.TemporaryFile(mode="w+b")
@@ -446,7 +491,12 @@ def register(app, root, lock, pid_path, load, change, probe, run, csrf):
     def fail(pid,jid):
         p=pid_path(pid)
         with lock:
-            item=job_check(p,jid,lease=True)
+            item=job_check(p,jid,("running","cancelling"),lease=True)
+            if item["status"]=="cancelling":
+                # Worker confirmed it stopped: release the reservation.
+                item.update(status="cancelled",lease_token="",lease_until=0,stopped=time.time())
+                change(p,motion_job=item,**finish_auto(p,jid,"partial","Abertura HyperFrames cancelada; vídeo FFmpeg aprovado permanece."))
+                return jsonify(item)
             item.update(status="error",error=str((request.get_json(silent=True) or {}).get("error","Falha do worker"))[-1200:])
             change(p,motion_job=item,**finish_auto(p,jid,"motion_failed","Falha na abertura HyperFrames: "+item["error"][:240]))
         return jsonify(item)
