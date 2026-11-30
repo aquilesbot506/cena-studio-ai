@@ -347,7 +347,14 @@ if r.status_code != 404:
     steps = {s["agent"]: s["status"] for s in run_.get("steps", [])}
     check("auto local concluído", obj["status"] == "ready" and run_.get("status") == "done", steps)
     check("auto local sem IA declarado", steps.get("script") == "fallback" and steps.get("vision") == "fallback", steps)
-    check("auto CTA no último corte", obj["plan"]["cortes"][-1]["texto"] == "Fale com a CENA")
+    check("auto CTA na cartela final da marca", (obj.get("end_card") or {}).get("cta") == "Fale com a CENA" and obj["plan"]["cortes"][-1]["texto"] != "Fale com a CENA", obj.get("end_card"))
+    trt = obj["plan"].get("tratamento") or {}
+    cuts_ = obj["plan"]["cortes"]
+    check("tratamento criativo em todos os cortes", trt.get("modo") == "cinematic" and all(c.get("movimento") for c in cuts_)
+          and all(c.get("transicao") for c in cuts_), [(c.get("movimento"), c.get("transicao")) for c in cuts_])
+    check("variedade: movimentos não se repetem em sequência", all(a["movimento"] != b["movimento"] or a["movimento"] == "static" for a, b in zip(cuts_, cuts_[1:])))
+    check("exportação criativa com duração exata", abs(float(probe(DATA / pid4 / "export.mp4")["format"]["duration"]) - obj["plan"]["duracao"]) < 0.15,
+          (probe(DATA / pid4 / "export.mp4")["format"]["duration"], obj["plan"]["duracao"]))
     check("último corte (CTA) legível: ≥ mínimo do modo", obj["plan"]["cortes"][-1]["duracao"] >= 1.6, obj["plan"]["cortes"][-1]["duracao"])
     check("auto export 1920x1080", probe(DATA / pid4 / "export.mp4")["streams"][0]["width"] == 1920)
     os.environ["AI_BASE_URL"] = saved
@@ -513,6 +520,34 @@ if r.status_code != 404:
     http2.shutdown()
     check("abertura sobre versão anterior não é publicada", obj["motion_job"].get("stale") is True and "preview" not in (obj.get("deliverable") or {}),
           (obj["motion_job"].get("status"), obj["motion_job"].get("stale"), obj.get("deliverable")))
+
+# CENA Music: a soundtrack with known tempo → cuts land on the beat.
+import math as _m, struct as _st, wave as _wv
+trk = work / "trilha-120.wav"
+with _wv.open(str(trk), "wb") as wv:
+    wv.setnchannels(1); wv.setsampwidth(2); wv.setframerate(22050)
+    frames = bytearray()
+    for n_ in range(22050 * 14):
+        t_ = n_ / 22050; ph = (t_ - 0.25) % 0.5 if t_ >= 0.25 else 1
+        v_ = (0.7 * _m.exp(-ph * 35) * _m.sin(2 * _m.pi * 80 * t_) if ph < 0.25 else 0) + 0.04 * _m.sin(2 * _m.pi * 330 * t_)
+        frames += _st.pack("<h", int(v_ * 30000))
+    wv.writeframes(bytes(frames))
+files = {"name": "Com trilha", "style": "High Energy", "look": "Natural", "format": "9:16", "duration": "10", "prompt": "",
+         "videos": [(c.open("rb"), c.name) for c in clips], "music": (trk.open("rb"), "trilha-120.wav")}
+r = client.post("/api/projects", headers=HDR, data=files, content_type="multipart/form-data")
+pm = r.get_json()["id"]
+client.post(f"/api/auto/{pm}", headers=HDR, json={"mode": "social", "render": "preview", "cta": "Agende já"})
+obj = wait(pm, 400)
+mus = obj.get("music_info") or {}
+steps = {s_["agent"]: s_["status"] for s_ in obj["auto_run"]["steps"]}
+check("CENA Music detecta o andamento (120 BPM)", abs((mus.get("bpm") or 0) - 120) < 1.5 and steps.get("music") == "done", (mus.get("bpm"), steps.get("music")))
+ends, t_ = [], 0.0
+for c in obj["plan"]["cortes"][:-1]:
+    t_ += c["duracao"]; ends.append(t_)
+beats = mus.get("beats") or []
+offbeat = [round(e, 3) for e in ends if beats and min(abs(e - b) for b in beats + [beats[-1] + k * 0.5 for k in range(1, 30)]) > 0.04]
+check("cortes caem na batida da trilha", ends and not offbeat, (offbeat, ends[:6]))
+check("auto com trilha concluído e publicado", obj["auto_run"]["status"] == "done" and obj["status"] == "preview_ready", obj["auto_run"]["status"])
 
 # Cancelling FFmpeg work: queued and running tasks stop; delivered files are untouched.
 r = create("Cancelar FFmpeg", fmt="16:9", duration=12)

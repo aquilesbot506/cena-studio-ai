@@ -30,7 +30,7 @@ TASKS = TaskQueue(ROOT/"_studio"/"queue.db")
 VIDEO = {".mp4", ".mov", ".mkv", ".webm", ".m4v"}
 AUDIO = {".mp3", ".wav", ".m4a", ".aac", ".flac", ".ogg"}
 FORMATS = {"9:16":(1080,1920), "16:9":(1920,1080), "1:1":(1080,1080), "4:5":(1080,1350)}
-LOOKS = {"Natural":"eq=contrast=1.02:saturation=1.02", "Dark Premium":"eq=contrast=1.15:brightness=-0.035:saturation=0.85", "Cinematic Contrast":"eq=contrast=1.12:saturation=1.08:gamma=0.98", "Warm Cinema":"colorbalance=rs=.04:bs=-.04,eq=contrast=1.08", "Film Look":"eq=contrast=0.96:saturation=0.8:gamma=1.04", "Preto e branco":"hue=s=0", "Low Light Recovery":"eq=gamma=1.18:contrast=0.98:brightness=0.02:saturation=1.04,unsharp=5:5:0.25"}
+LOOKS = {"Natural":"eq=contrast=1.02:saturation=1.02", "Dark Premium":"eq=contrast=1.15:brightness=-0.035:saturation=0.85", "Cinematic Contrast":"eq=contrast=1.12:saturation=1.08:gamma=0.98", "Warm Cinema":"colorbalance=rs=.04:bs=-.04,eq=contrast=1.08", "Film Look":"eq=contrast=0.96:saturation=0.8:gamma=1.04", "Preto e branco":"hue=s=0", "Low Light Recovery":"eq=gamma=1.18:contrast=0.98:brightness=0.02:saturation=1.04,unsharp=5:5:0.25", "Neon Night":"eq=contrast=1.12:saturation=1.18:gamma=0.97,colorbalance=bs=0.05:rs=0.03:bh=-0.03,unsharp=5:5:0.3", "Teal & Orange":"colorbalance=rs=-0.05:bs=0.07:rh=0.07:bh=-0.07,eq=contrast=1.08:saturation=1.08"}
 STYLES = {"Cinematográfico":4, "High Energy":2, "Institucional premium":5, "Equipment Showcase":3, "Behind the Scenes":4, "Comercial Ads":3, "Minimalista Premium":5, "Technology Motion":3}
 
 @app.before_request
@@ -82,6 +82,7 @@ def change(p, **kw):
 
 from executor import run, Cancelled
 import executor
+import creative_engine as engine
 
 def probe(path):
     data=json.loads(run(["ffprobe","-v","error","-show_streams","-show_format","-of","json",str(path)],60))
@@ -90,7 +91,11 @@ def probe(path):
     dur=float(data.get("format",{}).get("duration",0))
     if not math.isfinite(dur) or dur<=0: raise ValueError("Duração inválida")
     if not v: raise ValueError("Arquivo sem vídeo")
-    return {"duration":round(dur,3),"width":v["width"],"height":v["height"],"audio":any(s["codec_type"]=="audio" for s in streams)}
+    try:
+        num,den=(v.get("avg_frame_rate") or v.get("r_frame_rate") or "30/1").split("/")
+        fps=round(float(num)/float(den),2) if float(den) else 30.0
+    except (ValueError,ZeroDivisionError): fps=30.0
+    return {"duration":round(dur,3),"width":v["width"],"height":v["height"],"fps":fps,"audio":any(s["codec_type"]=="audio" for s in streams)}
 
 def call_ai(project, media):
     model=ai_settings(ROOT)["director"]
@@ -127,12 +132,26 @@ def validate_plan(plan, media, goal):
         if not math.isfinite(start) or not math.isfinite(duration) or start<0: continue
         duration=min(duration,mapping[c["arquivo"]]["duration"]-start,goal-total)
         if duration<0.25: continue
-        cuts.append({"arquivo":c["arquivo"],"inicio":round(start,3),"duracao":round(duration,3),
-                     "intencao":str(c.get("intencao",""))[:180],"texto":str(c.get("texto",""))[:120]})
+        cut={"arquivo":c["arquivo"],"inicio":round(start,3),"duracao":round(duration,3),
+             "intencao":str(c.get("intencao",""))[:180],"texto":str(c.get("texto",""))[:120]}
+        # Creative treatment survives validation only with values from the engine's vocabulary.
+        if c.get("movimento") in engine.MOTIONS: cut["movimento"]=c["movimento"]
+        if c.get("transicao") in engine.TRANSITIONS: cut["transicao"]=c["transicao"]
+        if c.get("texto_anim") in engine.TEXT_ANIMS: cut["texto_anim"]=c["texto_anim"]
+        if c.get("velocidade") in (0.5,1,1.0): cut["velocidade"]=float(c["velocidade"])
+        try:
+            td=float(c.get("dur_transicao",0))
+            if math.isfinite(td) and 0<=td<=1.5: cut["dur_transicao"]=round(td,3)
+        except (TypeError,ValueError): pass
+        if isinstance(c.get("batidas"),int) and 0<c["batidas"]<=32: cut["batidas"]=c["batidas"]
+        cuts.append(cut)
         total+=duration
         if total>=goal-0.01: break
     if not cuts: raise ValueError("Plano sem cortes válidos")
-    return {"titulo":str(plan.get("titulo","CENA"))[:120],"roteiro":str(plan.get("roteiro",""))[:10000],"cortes":cuts,"duracao":round(total,2)}
+    out={"titulo":str(plan.get("titulo","CENA"))[:120],"roteiro":str(plan.get("roteiro",""))[:10000],"cortes":cuts,"duracao":round(total,2)}
+    if isinstance(plan.get("tratamento"),dict): out["tratamento"]=plan["tratamento"]
+    if isinstance(plan.get("conceito"),str): out["conceito"]=plan["conceito"][:300]
+    return out
 
 def process(p, mode, finalize=True, candidate=False):
     if mode.startswith("motion:"):
@@ -178,29 +197,26 @@ def process(p, mode, finalize=True, candidate=False):
     change(p,status="rendering",progress=20)
     w,h=FORMATS[project["format"]]
     if mode=="preview": w,h=w//2,(h//4)*2
-    work=p/("work-"+mode); work.mkdir(exist_ok=True)
-    title=work/"title.txt"; title.write_text(plan["titulo"],encoding="utf-8")
-    mapping={m["id"]:m for m in media}; segments=[]
-    for i,c in enumerate(plan["cortes"]):
-        m=mapping[c["arquivo"]]; dur=c["duracao"]; dest=work/("seg-%03d.mp4"%i)
-        vf=f"scale={w}:{h}:force_original_aspect_ratio=increase,crop={w}:{h},setsar=1,fps=30,"+LOOKS[project["look"]]
-        if i==0 and project["overlay"]:
-            font="/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf"; size=max(18,w//32)
-            vf+=f",drawbox=x=0:y=0:w=iw:h={max(4,h//120)}:color=0xe53945:t=fill:enable='lt(t,2.5)'"
-            vf+=f",drawtext=fontfile={font}:textfile={title}:expansion=none:fontcolor=white:fontsize={size}:x=(w-tw)/2:y=h*0.80:box=1:boxcolor=black@0.5:boxborderw=10:enable='lt(t,2.5)'"
-        vf += scene_text_filter(project,c,i,w,h,work)
-        args=["ffmpeg","-nostdin","-hide_banner","-loglevel","error","-y","-filter_threads",THREADS,"-ss",str(c["inicio"]),"-threads",THREADS,"-i",str(p/"originals"/m["id"])]
-        if not m["audio"]: args+=["-f","lavfi","-i","anullsrc=channel_layout=stereo:sample_rate=48000"]
-        args+=["-t",str(dur),"-map","0:v:0","-map","0:a:0" if m["audio"] else "1:a:0","-vf",vf,"-af","aresample=48000,apad","-c:v","libx264","-preset","ultrafast" if mode=="preview" else "veryfast","-crf","26" if mode=="preview" else "20","-pix_fmt","yuv420p","-threads",THREADS,"-c:a","aac","-ar","48000","-ac","2",str(dest)]
-        run(args); segments.append(dest)
-        change(p,progress=20+int(65*(i+1)/len(plan["cortes"])))
-    listing=work/"concat.txt"; listing.write_text("\n".join("file '"+s.name+"'" for s in segments),encoding="utf-8")
-    joined=work/"joined.mp4"
-    run(["ffmpeg","-nostdin","-loglevel","error","-y","-f","concat","-safe","1","-i",str(listing),"-c","copy",str(joined)])
+    work=p/("work-"+mode); shutil.rmtree(work,ignore_errors=True); work.mkdir()
+    title=None
+    if project["overlay"]:
+        title=work/"title.txt"; title.write_text(engine.wrap(plan["titulo"],w,h,"rise"),encoding="utf-8")
+    if not plan.get("tratamento"):
+        # Plans made before the creative engine (or by the manual flow) get the visual grammar of their mode.
+        engine.treat(plan,engine.mode_of(project),media,project.get("music_info"))
+    end_card=None
+    spec=project.get("end_card")
+    if spec:
+        end_card={**spec,"work":work}
+        if spec.get("logo") and not Path(spec["logo"]).is_file(): end_card.pop("logo")
+    joined,total=engine.render(AUTO_CTX,p,{**project,"end_card":end_card},plan,media,work,w,h,mode,THREADS,title)
     music=next((m for m in project["media"] if m["kind"]=="audio"),None)
     output=p/(mode+("-candidate" if candidate else "")+".mp4"); temp=work/"result.mp4"
     if music:
-        run(["ffmpeg","-nostdin","-loglevel","error","-y","-i",str(joined),"-stream_loop","-1","-i",str(p/"originals"/music["id"]),"-filter_complex_threads",THREADS,"-filter_complex","[0:a]volume=0.35[a];[1:a]volume=0.7[b];[a][b]amix=inputs=2:duration=first[out]","-map","0:v:0","-map","[out]","-c:v","copy","-c:a","aac","-movflags","+faststart",str(temp)])
+        fade_out=max(0,total-1.6)
+        run(["ffmpeg","-nostdin","-loglevel","error","-y","-i",str(joined),"-stream_loop","-1","-i",str(p/"originals"/music["id"]),"-filter_complex_threads",THREADS,"-filter_complex",
+             f"[0:a]volume=0.22[a];[1:a]atrim=0:{total:.3f},asetpts=PTS-STARTPTS,afade=t=in:st=0:d=0.25,afade=t=out:st={fade_out:.3f}:d=1.6,volume=0.85[b];[a][b]amix=inputs=2:duration=first:normalize=0,alimiter=limit=0.95:level=false[out]",
+             "-map","0:v:0","-map","[out]","-c:v","copy","-c:a","aac","-movflags","+faststart",str(temp)])
     else:
         run(["ffmpeg","-nostdin","-loglevel","error","-y","-i",str(joined),"-c","copy","-movflags","+faststart",str(temp)])
     temp=mix_effects(ROOT,project,plan,temp,work,run,THREADS)

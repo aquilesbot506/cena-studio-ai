@@ -388,6 +388,7 @@ def register(app, root, lock, pid_path, load, change, probe, run, csrf):
 
     app.extensions["cena_motion_finalize"]=finalize
     app.extensions["cena_brand"]=lambda bid: record(brands,bid)
+    app.extensions["cena_brand_logo"]=lambda bid: brands/bid/"logo.png"
 
     @bp.get("/api/studio/worker")
     def worker_info():

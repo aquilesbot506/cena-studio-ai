@@ -26,6 +26,8 @@ import os
 import re
 import subprocess
 import executor
+import creative_engine as engine
+import music as musiclib
 import time
 import uuid
 from flask import Blueprint, abort, jsonify, request
@@ -56,8 +58,8 @@ MODES = {
         "brief": "Formato vertical, dinamismo, gancho imediato, textos curtos e grandes, identidade visual forte.",
     },
 }
-AGENTS = ["director", "vision", "script", "editor", "colorist", "motion", "sound", "branding", "render", "reviewer"]
-AGENT_LABEL = {"director": "CENA Director", "vision": "CENA Vision", "script": "CENA Script", "editor": "CENA Editor",
+AGENTS = ["director", "music", "vision", "script", "editor", "colorist", "motion", "sound", "branding", "render", "reviewer"]
+AGENT_LABEL = {"director": "CENA Director", "music": "CENA Music", "vision": "CENA Vision", "script": "CENA Script", "editor": "CENA Editor",
                "colorist": "CENA Colorist", "motion": "CENA Motion", "sound": "CENA Sound",
                "branding": "CENA Branding", "render": "Renderização", "reviewer": "CENA Reviewer"}
 BUSY = {"queued", "analyzing", "rendering"}
@@ -180,6 +182,31 @@ def run_auto(app, root, p, project, media, ctx):
         brief = {"modo": mode["label"], "diretriz": mode["brief"], "briefing": project["prompt"], "tema": project["theme"],
                  "formato": project["format"], "duracao": goal, "headline": opts.get("headline", ""), "cta": opts.get("cta", "")}
         tracker.finish("director", summary=f"{mode['label']} · {project['format']} · {goal}s · {len(media)} clipe(s)", output=brief)
+        mode_key = opts.get("mode", "cinematic")
+
+        # ---- Music: tempo and beats of the soundtrack (the edit is cut on the beat)
+        tracker.start("music")
+        track = next((m for m in project["media"] if m["kind"] == "audio"), None)
+        music_info = None
+        if track:
+            cached = project.get("music_info") or {}
+            if cached.get("file") == track["id"]:
+                music_info = cached
+            else:
+                try:
+                    music_info = musiclib.analyze(run, p / "originals" / track["id"])
+                    if music_info: music_info["file"] = track["id"]
+                except Exception as e:
+                    if executor.cancelled(): raise
+                    tracker.step("music")["warning"] = str(e)[-200:]
+            if music_info:
+                change(p, music_info=music_info)
+                tracker.finish("music", summary=f"Trilha \"{track['name']}\": {music_info['bpm']} BPM, {len(music_info['beats'])} batidas, {len(music_info['strong'])} pontos fortes. Cortes serão sincronizados à batida.",
+                               output={"bpm": music_info["bpm"], "batidas": len(music_info["beats"])})
+            else:
+                tracker.finish("music", "fallback", "Não foi possível detectar o ritmo da trilha; ritmo pela gramática do modo.")
+        else:
+            tracker.finish("music", "skipped", "Sem trilha enviada: ritmo de cortes pela gramática do modo. Envie uma música para cortes na batida.")
 
         # ---- Vision: technical metrics (always) + optional AI description
         tracker.start("vision")
@@ -265,7 +292,14 @@ def run_auto(app, root, p, project, media, ctx):
                            "máximo 6 palavras, sem inventar números, ofertas, nomes ou especificações. "
                            "Se houver cta, use-o como texto do último corte; se houver headline, no primeiro. "
                            "Priorize trechos próximos aos quadros com melhor nota e descarte os marcados para descartar. "
-                           "Quando não houver observações, você só tem metadados: não descreva o conteúdo visual. Português brasileiro.")
+                           "Quando não houver observações, você só tem metadados: não descreva o conteúdo visual. "
+                           "DIREÇÃO CRIATIVA: inclua 'conceito' (uma frase com a ideia visual do filme) e, em cada corte, "
+                           f"'movimento' em {sorted(engine.MOTIONS)}, 'transicao' (para o próximo corte) em "
+                           f"{[t for t, _ in engine.GRAMMAR[mode_key]['transitions']]} e 'texto_anim' em {sorted(engine.TEXT_ANIMS)}. "
+                           "Varie movimentos e transições com intenção: abertura forte (gancho nos 2 primeiros segundos), "
+                           "crescendo no meio, respiro antes do final, plano de impacto no fechamento. Não repita o mesmo movimento em cortes seguidos. "
+                           + (f"A trilha tem {music_info['bpm']} BPM: durações em múltiplos de {round(60 / music_info['bpm'], 3)} s. " if music_info else "")
+                           + "Português brasileiro.")
             payload = {**brief, "midia": [{k: m[k] for k in ("id", "name", "duration", "width", "height", "audio")} for m in media],
                        "observacoes": observations,
                        "metricas": list(metrics.values()) if not observations else []}
@@ -303,17 +337,25 @@ def run_auto(app, root, p, project, media, ctx):
                            {"cortes": len(plan["cortes"]), "fonte": "local"})
 
         plan = validate(tidy_tail(plan, media, max(lo, 2.0)), media, goal)
+        if music_info:
+            by_id = {m["id"]: m for m in media}
+            snapped = musiclib.snap_cuts(plan["cortes"], music_info["beats"], by_id, goal, engine.GRAMMAR[mode_key]["beats_per_cut"])
+            if snapped is not plan["cortes"]:
+                plan = validate({**plan, "cortes": snapped}, media, goal)
+                tracker.step("editor")["summary"] = tracker.step("editor").get("summary", "") + f" Re-cronometrado na batida ({music_info['bpm']} BPM)."
+                tracker.save()
 
         # ---- Colorist
         tracker.start("colorist")
         vals = [m for m in metrics.values() if m.get("brilho") is not None]
-        look, reason = mode["look"], "padrão do modo"
+        look, reason = engine.GRAMMAR[mode_key]["look"], "padrão do modo"
         if vals:
             b = sum(m["brilho"] for m in vals) / len(vals); c = sum(m["contraste"] for m in vals) / len(vals)
             sat = sum(m.get("saturacao") or 0 for m in vals) / len(vals)
             spread = max(m["brilho"] for m in vals) - min(m["brilho"] for m in vals)
             stats = f"brilho {b:.0f}, contraste {c:.0f}, saturação {sat:.0f}%, variação entre cenas {spread:.0f}"
-            if b < 60: look, reason = "Low Light Recovery", f"material escuro ({stats}); levanta sombras sem estourar o LED (preset ainda em validação com filmagens reais)"
+            if b < 80 and sat > 40: look, reason = "Neon Night", f"palco/LED à noite ({stats}); preserva as cores do LED e o contraste"
+            elif b < 60: look, reason = "Low Light Recovery", f"material escuro ({stats}); levanta sombras sem estourar o LED (preset ainda em validação com filmagens reais)"
             elif b > 165: look, reason = "Dark Premium", f"material claro ({stats}); reduz exposição"
             elif sat > 55: look, reason = "Film Look", f"saturação alta ({stats}); suaviza cores de LED"
             elif sat < 18 and mode is not MODES["commercial"]: look, reason = "Warm Cinema", f"cores apagadas ({stats}); aquece a imagem"
@@ -350,7 +392,11 @@ def run_auto(app, root, p, project, media, ctx):
             for c in cuts:
                 if t0 < OPENING_WINDOW: c["texto"] = ""
                 t0 += c["duracao"]
-        if opts.get("cta"): cuts[-1]["texto"] = str(opts["cta"])[:120]
+        # The CTA lives on the branded end card, not as one more scene text.
+        if opts.get("cta") and cuts[-1].get("texto") == opts["cta"]: cuts[-1]["texto"] = ""
+        engine.treat(plan, mode_key, media, music_info)
+        end_card = {"name": (brand or {}).get("name") or "CENA", "cta": str(opts.get("cta") or "")[:80], "color": color,
+                    "logo": str(app.extensions["cena_brand_logo"](brand["id"])) if brand and brand.get("logo") else None}
         texts = sum(1 for c in cuts if c.get("texto"))
         # One owner for the opening title: HyperFrames when queued, else the headline scene text, else FFmpeg's overlay.
         overlay = (not hf_opening) and (not opts.get("headline")) and project.get("overlay", True)
@@ -359,11 +405,13 @@ def run_auto(app, root, p, project, media, ctx):
         tracker.start("sound")
         pool = [x for x in catalog(root) if SFX_WORDS.search(x["name"])]
         effects, t = [], 0.0
-        for i, c in enumerate(cuts):
-            if i and pool and i % mode["sfx_every"] == 0 and len(effects) < 12 and t > 0.3:
-                fx = pool[len(effects) % len(pool)]
-                effects.append({"kit": fx["kit"], "entry": fx["entry"], "time": round(max(0, t - 0.15), 3), "volume": 0.3})
+        limit = 4 if music_info else 12  # with a soundtrack, effects only accent the big transitions
+        for i, c in enumerate(cuts[:-1]):
             t += c["duracao"]
+            big = c.get("transicao") not in ("cut", None)
+            if pool and len(effects) < limit and (big or (not music_info and (i + 1) % mode["sfx_every"] == 0)):
+                fx = pool[len(effects) % len(pool)]
+                effects.append({"kit": fx["kit"], "entry": fx["entry"], "time": round(max(0, t - 0.2), 3), "volume": 0.28 if music_info else 0.32})
         sound_text = {"effects": effects, "text_enabled": texts > 0, "style": mode["text_style"], "color": color}
         if project.get("plan"):
             # Preserve the previous plan and settings; the automatic run never discards a user's edit.
@@ -371,10 +419,11 @@ def run_auto(app, root, p, project, media, ctx):
             (history / (uuid.uuid4().hex + ".json")).write_text(json.dumps(
                 {"plan": project["plan"], "look": project.get("look"), "sound_text": project.get("sound_text"),
                  "overlay": project.get("overlay"), "saved_by": "auto", "at": time.time()}, ensure_ascii=False, indent=2), encoding="utf-8")
-        change(p, plan=plan, plan_source=source, look=look, sound_text=sound_text, overlay=overlay,
+        change(p, plan=plan, plan_source=source, look=look, sound_text=sound_text, overlay=overlay, end_card=end_card,
                storyboard=[], storyboard_id="", media_info=media)
-        tracker.finish("motion", summary=f"{texts} texto(s) animado(s) estilo {mode['text_style']} com fade." if texts else "Sem textos de cena (nenhum texto gerado ou informado).",
-                       output={"textos": texts, "estilo": mode["text_style"]})
+        tracker.finish("motion", summary=engine.describe(plan) + (f", {texts} texto(s) cinético(s)" if texts else "")
+                       + ", cartela final com " + ("logo" if end_card["logo"] else end_card["name"]) + (" e chamada" if end_card["cta"] else "") + ".",
+                       output={"textos": texts, "conceito": plan.get("conceito"), "tratamento": plan.get("tratamento")})
         if effects:
             tracker.finish("sound", summary=f"{len(effects)} efeito(s) de transição de {len({e['kit'] for e in effects})} kit(s) licenciado(s).", output={"efeitos": len(effects)})
         else:
