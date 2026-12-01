@@ -38,6 +38,7 @@ with tempfile.TemporaryDirectory() as tmp:
         return {"width":1080,"height":1920,"duration":10,"audio":True}
     register(app,root,pid_path,lambda _:obj,probe,"csrf")
     c = app.test_client()
+    assert c.get("/project/"+pid+"/pro").status_code==200
     result = c.get("/api/pro/"+pid+"/bundle")
     assert result.status_code == 200
     with zipfile.ZipFile(io.BytesIO(result.data)) as z:
