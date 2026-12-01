@@ -24,7 +24,14 @@ def main():
     ap.add_argument("--token-file", required=True, type=Path)
     ap.add_argument("--work-root", type=Path, default=Path.home()/"CENA-PRO-worker")
     ap.add_argument("--once", action="store_true")
+    ap.add_argument("--docker", action="store_true", help="Run a fresh restricted local editor container per job")
+    ap.add_argument("--omniroute-key-file", type=Path)
+    ap.add_argument("--model", default="antigravity/claude-sonnet-4-6")
     args = ap.parse_args()
+    if args.docker and (not args.omniroute_key_file or os.getuid() != 1000):
+        ap.error("Docker mode requires --omniroute-key-file and UID 1000")
+    if args.docker and not os.path.ismount("/mnt/cena-arquivos"):
+        ap.error("Disco de projetos não montado")
     url = args.url.rstrip("/")
     u = urlsplit(url)
     if not u.hostname or u.username or u.password or u.query or u.fragment or u.path or not (
@@ -37,6 +44,13 @@ def main():
     args.work_root = args.work_root.expanduser().resolve()
     args.work_root.mkdir(parents=True, exist_ok=True, mode=0o700)
     runner = Path(__file__).resolve().with_name("pro-runner.py")
+    if args.docker:
+        key = args.omniroute_key_file.expanduser().read_text().strip()
+        if not key: ap.error("Chave OmniRoute vazia")
+        if Path("/mnt/cena-arquivos").resolve() not in args.work_root.parents:
+            ap.error("Use --work-root dentro de /mnt/cena-arquivos")
+        internal = subprocess.check_output(["docker","network","inspect","-f","{{.Internal}}","cena-pro-editor-net"], text=True).strip()
+        if internal != "true": ap.error("Rede PRO não é interna")
     opener = urllib.request.build_opener(NoRedirect())
     def call(path, method="GET", data=None, length=None):
         headers = {"Authorization": "Bearer " + token}
@@ -61,14 +75,33 @@ def main():
             continue
         base = "/api/pro/worker/jobs/" + job["project"] + "/" + job["id"]
         work = Path(tempfile.mkdtemp(prefix="job-", dir=args.work_root))
+        container_name = None
         try:
             bundle = work/"input.zip"
             with call(base+"/bundle") as response, bundle.open("xb") as f:
                 shutil.copyfileobj(response, f)
             # The agent receives no worker credential through its environment or command line.
             env = {k:v for k,v in os.environ.items() if not k.startswith("CENA_PRO_WORKER")}
-            proc = subprocess.Popen([os.sys.executable, str(runner), str(bundle), "--work-root", str(work), "--headless"],
-                                    cwd=work, env=env, start_new_session=True)
+            if args.docker:
+                container_name = "cena-pro-job-" + job["id"]
+                env.update(ANTHROPIC_AUTH_TOKEN=key, ANTHROPIC_MODEL=args.model)
+                cmd = ["docker", "run", "--rm", "--init", "--name", container_name,
+                       "--network", "cena-pro-editor-net", "--user", "1000:1000",
+                       "--cap-drop", "ALL", "--security-opt", "no-new-privileges:true",
+                       "--cpus", "2", "--memory", "4g", "--pids-limit", "512", "--shm-size", "512m",
+                       "--mount", "type=bind,source="+str(work)+",target=/work",
+                       "--mount", "type=bind,source="+str(runner)+",target=/opt/pro-runner.py,readonly",
+                       "--env", "ANTHROPIC_AUTH_TOKEN", "--env", "ANTHROPIC_MODEL",
+                       "--env", "ANTHROPIC_BASE_URL=http://omniroute:20128",
+                       "--env", "ANTHROPIC_DEFAULT_SONNET_MODEL="+args.model,
+                       "--env", "ANTHROPIC_DEFAULT_OPUS_MODEL="+args.model,
+                       "--env", "ANTHROPIC_DEFAULT_HAIKU_MODEL="+args.model,
+                       "--env", "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1",
+                       "cena-pro-editor:0.7.0-local", "python3", "/opt/pro-runner.py", "/work/input.zip",
+                       "--work-root", "/work", "--headless", "--container-agent"]
+            else:
+                cmd = [os.sys.executable, str(runner), str(bundle), "--work-root", str(work), "--headless"]
+            proc = subprocess.Popen(cmd, cwd=work, env=env, start_new_session=True)
             try:
                 code = proc.wait(timeout=90*60)
             except subprocess.TimeoutExpired:
@@ -94,6 +127,9 @@ def main():
                 print("Não foi possível comunicar a falha; a reserva expira.", flush=True)
             if args.once:
                 return 1
+        finally:
+            if container_name:
+                subprocess.run(["docker","rm","-f",container_name], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=30, check=False)
         if args.once:
             return 0
 
