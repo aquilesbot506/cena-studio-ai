@@ -30,6 +30,11 @@ def motion_running(root):
         until = job.get("lease_until", job.get("heartbeat", job.get("claimed", 0)) + MOTION_LEASE)
         if job.get("status") in ("running", "cancelling") and now < until:
             return True
+    for f in root.glob("*/pro-job.json"):
+        try: job = json.loads(f.read_text(encoding="utf-8"))
+        except (OSError, ValueError): continue
+        if job.get("status") == "running" and now < job.get("lease_until",0):
+            return True
     return False
 
 
