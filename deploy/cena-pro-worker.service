@@ -1,0 +1,22 @@
+[Unit]
+Description=CENA Studio AI PRO - local Docker editing queue
+After=network-online.target
+StartLimitIntervalSec=300
+StartLimitBurst=5
+
+[Service]
+Type=simple
+WorkingDirectory=%h/cena-studio-ai
+ExecStartPre=/usr/bin/mountpoint -q /mnt/cena-arquivos
+ExecStartPre=/usr/bin/test -s %h/.config/cena-studio/pro-worker.token
+ExecStartPre=/usr/bin/test -s %h/.config/aiev/omniroute.key
+ExecStart=/usr/bin/python3 %h/cena-studio-ai/tools/pro-worker.py --docker --url http://127.0.0.1:13100 --token-file %h/.config/cena-studio/pro-worker.token --omniroute-key-file %h/.config/aiev/omniroute.key --work-root /mnt/cena-arquivos/cena-pro-worker --model antigravity/claude-sonnet-4-6
+Restart=on-failure
+RestartSec=15
+Environment=PYTHONUNBUFFERED=1
+Environment=PATH=/usr/local/bin:/usr/bin:/bin
+UMask=0077
+Nice=10
+
+[Install]
+WantedBy=default.target
