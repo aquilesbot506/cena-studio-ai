@@ -25,7 +25,7 @@ def professional(claude, work, skill, meta):
             "Trabalhe só nesta pasta. Não instale programas, não acesse segredos, não faça publicação. "
             "Sem GPU, use a .venv da skill para Python, CPU limitada a dois threads; Whisper tiny int8 offline; "
             "renderize trechos sequencialmente, não abra todos os decoders simultaneamente. "
-            "Preserve pele, LED, som ambiente e originais. Não invente equipamentos, números, marca ou falas. "
+            "Use a LUT cena.cube quando adequada, com exposição e intensidade por take; preserve pele, LED, som ambiente e originais. Não invente equipamentos, números, marca ou falas. "
             "Se houver fala, use transcrição; se não, preserve ritmo visual. Use assets autorizados. GSAP local disponível no modelo da skill. Use os helpers originais (build.py, grade.py, motion/engine.py, plano_sfx.py e mixar_trilha.py) quando compatíveis; para vídeo falado prefira o fluxo original do build.py. Não altere a skill. "
             "Não confunda montagem simples com motion design. "+instruction)
         cmd = [claude, "--print", "--permission-mode", "default",
@@ -150,6 +150,8 @@ def main():
     if not {"BRIEFING.md", "projeto-cena.json"}.issubset(names):
         raise ValueError("Briefing ausente")
     meta=json.loads((work/"projeto-cena.json").read_text(encoding="utf-8"))
+    lut=work.parent/"cena.cube"
+    if lut.is_file(): shutil.copyfile(lut,work/"cena.cube")
     print("Projeto:", work, flush=True)
     print("Revise os pedidos de permissão do Claude. Nenhum modo de bypass é ativado.", flush=True)
     prompt = ("Use a skill editor-video instalada. Leia BRIEFING.md e projeto-cena.json, "
