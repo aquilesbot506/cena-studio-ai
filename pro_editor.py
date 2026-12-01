@@ -166,6 +166,13 @@ def register(app, root, pid_path, load, probe, csrf):
             write_job(p, job)
         return job, 202
 
+    def touch_worker():
+        f=root/"_studio"/"pro-worker-contact"
+        f.parent.mkdir(exist_ok=True)
+        tmp=f.with_name(f.name+"-"+uuid.uuid4().hex)
+        tmp.write_text(str(time.time()),encoding="utf-8")
+        tmp.replace(f)
+
     def claim_job():
         with JOB_LOCK:
             jobs = []
@@ -189,6 +196,7 @@ def register(app, root, pid_path, load, probe, csrf):
 
     @app.post("/api/pro/worker/claim")
     def pro_claim():
+        touch_worker()
         # Expire abandoned jobs before acquiring the common CPU gate.
         with JOB_LOCK:
             for f in root.glob("*/pro-job.json"):
@@ -202,7 +210,9 @@ def register(app, root, pid_path, load, probe, csrf):
     def pro_status(pid):
         p=pid_path(pid)
         versions=sorted((p/"pro").glob("*.mp4"),key=lambda x:x.stat().st_mtime,reverse=True)
-        return {"job":read_job(p),"versions":[v.stem for v in versions[:100]]}
+        try: last=float((root/"_studio"/"pro-worker-contact").read_text())
+        except (OSError,ValueError): last=None
+        return {"job":read_job(p),"versions":[v.stem for v in versions[:100]],"worker_last":last}
 
     @app.post("/api/pro/<pid>/cancel")
     def pro_cancel(pid):
@@ -219,6 +229,7 @@ def register(app, root, pid_path, load, probe, csrf):
 
     @app.post("/api/pro/worker/jobs/<pid>/<ident>/progress")
     def pro_progress(pid,ident):
+        touch_worker()
         p=pid_path(pid)
         body=request.get_json(silent=True) or {}
         with JOB_LOCK:
@@ -318,7 +329,7 @@ def register(app, root, pid_path, load, probe, csrf):
                 if job.get("cancel_requested"): abort(409,"Cancelamento solicitado")
                 if job.get("contract")==2 and (not info.get("audio") or abs(info["duration"]-load(p)["duration"])>max(1.0,load(p)["duration"]*.08)): abort(400,"Áudio ou duração fora do padrão PRO")
                 tmp.replace(dest / (version + ".mp4"))
-                job.update(status="done", version=version)
+                job.update(status="done", version=version, stage="upload")
                 write_job(p, job)
             return {"version": version}, 201
         finally:
