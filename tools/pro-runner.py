@@ -21,10 +21,30 @@ class EditorialFailure(RuntimeError):
 def read_editor_json(path):
     def invalid_constant(value):
         raise ValueError("Constante JSON inválida: "+value)
-    data=json.loads(path.read_text(encoding="utf-8-sig"),parse_constant=invalid_constant)
+    raw=path.read_text(encoding="utf-8-sig")
+    try:
+        data=json.loads(raw,parse_constant=invalid_constant)
+    except json.JSONDecodeError:
+        cleaned=sanitize_editorial_json(raw)
+        if cleaned==raw:
+            raise
+        data=json.loads(cleaned,parse_constant=invalid_constant)
     if not isinstance(data,dict) or not data:
         raise ValueError("Esperado objeto JSON não vazio")
     return data
+
+
+def sanitize_editorial_json(text):
+    """Repara JSON malformado gerado por modelos sem contornar a validação.
+
+    Corrige apenas problemas de sintaxe (sinais +, trailing commas), nunca altera
+    valores ou conteúdo editorial. Retorna o texto limpo.
+    """
+    import re
+    out = text
+    out = re.sub(r'(?<=[,:\{\[(\s])(\+)(\d)', r'\2', out)
+    out = re.sub(r',(\s*[}\]])', r'\1', out)
+    return out
 
 
 def validate_with_repair(check, repair, code, attempts=2):
@@ -58,7 +78,7 @@ def professional(claude, work, skill, meta):
             "renderize trechos sequencialmente, não abra todos os decoders simultaneamente. "
             "Use a LUT cena.cube quando adequada, com exposição e intensidade por take; preserve pele, LED, som ambiente e originais. Não invente equipamentos, números, marca ou falas. "
             "Se houver fala, use transcrição; se não, preserve ritmo visual. Use assets autorizados. GSAP local disponível no modelo da skill. Use os helpers originais (build.py, grade.py, motion/engine.py, plano_sfx.py e mixar_trilha.py) quando compatíveis; para vídeo falado prefira o fluxo original do build.py. Não altere a skill. "
-            "Para todo JSON, gere com json.dump(..., ensure_ascii=False, allow_nan=False) de Python, sem comentários, expressões, números com unidade ou vírgulas finais. Valide com python3 -m json.tool antes de terminar. "
+            "Para todo JSON, gere com json.dump(..., ensure_ascii=False, allow_nan=False) de Python, sem comentários, expressões, números com unidade ou vírgulas finais. NUNCA use sinal + em números (use 0.10, não +0.10). Valide com python3 -m json.tool antes de terminar. "
             "Não confunda montagem simples com motion design. "+instruction)
         cmd = [claude, "--print", "--permission-mode", "default",
                "--settings", '{"sandbox":{"enabled":false}}',
