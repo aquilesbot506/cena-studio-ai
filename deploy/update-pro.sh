@@ -51,7 +51,7 @@ image_tag="$(docker inspect -f '{{.Config.Image}}' "$cid")"
 backup_tag="cena-studio-ai-rollback:$(date +%Y%m%d-%H%M%S)"
 docker image tag "$old_image" "$backup_tag"
 docker compose build studio
-docker compose run --rm --no-deps -T --entrypoint python studio -m py_compile /app/pro_editor.py /app/gate.py /app/pro_worker_token.py
+docker compose run --rm --no-deps -T --entrypoint python studio -c 'from pathlib import Path; [compile(p.read_text(),str(p),"exec") for p in (Path("/app/pro_editor.py"),Path("/app/gate.py"),Path("/app/pro_worker_token.py"))]'
 docker compose run --rm --no-deps -T --entrypoint python studio - < tests/pro_test.py
 idle || { echo "Uma nova tarefa apareceu. Aguarde o término antes de atualizar."; exit 1; }
 # Preserve project metadata (not large original media); no DB or media migration is necessary.
