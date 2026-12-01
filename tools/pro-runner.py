@@ -13,8 +13,11 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("bundle", type=Path)
     ap.add_argument("--work-root", type=Path, default=Path.home() / "CENA-PRO-projects")
+    ap.add_argument("--container-agent", action="store_true", help="Allow editorial tools only inside the dedicated Docker runtime")
     ap.add_argument("--headless", action="store_true", help="Executa Claude Code em modo print, com as permissões normais do runtime. Não contorna bloqueios.")
     args = ap.parse_args()
+    if args.container_agent and (not args.headless or not Path("/.dockerenv").is_file() or os.geteuid() == 0):
+        ap.error("Container agent requires a non-root Docker runtime and --headless")
     skill = Path(os.environ.get("CLAUDE_CONFIG_DIR", str(Path.home()/".claude"))).expanduser() / "skills/editor-video/SKILL.md"
     if not skill.is_file():
         ap.error("Instale o EDIT IA PRO licenciado neste computador primeiro.")
@@ -49,11 +52,21 @@ def main():
     prompt = ("Use a skill editor-video instalada. Leia BRIEFING.md e projeto-cena.json, "
               "analise originals/, faça uma amostra e siga a direção CENA. "
               "Preserve originais e mantenha os arquivos deste trabalho nesta pasta. "
-              "Peça aprovação antes da versão final. Informe o caminho de cada MP4.")
+              "Informe o caminho de cada MP4. Se interativo, peça aprovação antes da versão final.")
     if args.headless:
         prompt += (" Modo não interativo: produza uma amostra, revise tecnicamente, depois gere um candidato final; "
                    "não publique nada. Grave somente o candidato final revisado como CENA-FINAL.mp4 na raiz deste projeto. Se uma permissão for negada, informe a limitação e encerre.")
-        return subprocess.call([claude, "--print", "--permission-mode", "default", prompt], cwd=work)
+        if args.container_agent:
+            # Docker is the outer isolation boundary; no host or Docker socket is mounted.
+            # Only the dedicated container permits these tools without interactive confirmation.
+            prompt += (" Ambiente Linux isolado, sem GPU e sem acesso externo além do gateway. "
+                       "Use as ferramentas já instaladas, não instale dependências. "
+                       "Use a resolução de projeto-cena.json. O vídeo é candidato para revisão humana.")
+            return subprocess.call([claude, "--print", "--permission-mode", "default",
+                                    "--settings", '{"sandbox":{"enabled":false}}',
+                                    "--tools", "Read,Write,Edit,Glob,Grep,Bash",
+                                    "--allowedTools", "Read,Write,Edit,Glob,Grep,Bash", "--", prompt], cwd=work)
+        return subprocess.call([claude, "--print", "--permission-mode", "default", "--", prompt], cwd=work)
     return subprocess.call([claude, "--permission-mode", "default", prompt], cwd=work)
 
 if __name__ == "__main__":
