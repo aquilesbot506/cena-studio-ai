@@ -16,7 +16,7 @@
     </div>
     <div class="panel"><div class="pro-heading"><div><div class="eyebrow">02 / PIPELINE</div><h2>Produção em tempo real</h2></div><span id="jobState" class="tech">SEM TAREFA</span></div>
       <div id="pipeline" class="pro-pipeline"></div><div class="pro-meter"><i id="meter"></i></div><p id="stageNote" class="hint">As etapas indicam marcos, não tempo restante.</p>
-      <div class="pro-log"><div class="eyebrow">ATIVIDADE DO AGENTE</div><div id="events" role="log" aria-live="polite">Nenhuma atividade ainda.</div></div>
+      <div id="quality" class="pro-quality" hidden></div><div class="pro-log"><div class="eyebrow">ATIVIDADE DO AGENTE</div><div id="events" role="log" aria-live="polite">Nenhuma atividade ainda.</div></div>
     </div>
     <div class="panel"><div class="eyebrow">03 / VERSIONS</div><h2>Histórico de candidatos</h2><div id="versions" class="pro-versions"></div><p class="hint">Nenhum resultado substitui a edição anterior automaticamente. Aprove visualmente antes de publicar.</p></div>
   </section>
@@ -76,7 +76,10 @@ async function refresh(){
  if(!selected){if(final)show('video',final);else if(sample)show('sample',sample);}
  if(job.status==='done'&&job.version&&selected==='sample'+sample)show('video',job.version);
  const vs=JSON.stringify(data.versions||[]);if(vs!==versionSig){versionSig=vs;$('versions').replaceChildren(...(data.versions||[]).map((id,i)=>{const row=element('div','version-row');row.append(element('span','',i===0?'Mais recente · '+id.slice(0,8):'Versão · '+id.slice(0,8)));const b=element('button','','Assistir');b.onclick=()=>show('video',id);const a=element('a','btn','Baixar');a.href=base+'/video/'+id+'?download=1';row.append(b,a);return row}));if(!data.versions.length)$('versions').append(element('p','hint','Ainda não há candidatos.'));}
- $('workerContact').textContent=data.worker_last?new Date(data.worker_last*1000).toLocaleTimeString():'Sem registro';
+ const q=job.quality;
+ $('quality').hidden=!q;
+ if(q){$('quality').replaceChildren(element('div','eyebrow','VALIDAÇÃO TÉCNICA'),element('p','','Motion: '+q.motion_frames+' quadros amostrados distintos · Loudness: '+(q.lufs??'—')+' LUFS · Pico: '+(q.peak??'—')+' dBTP'),...((q.warnings||[]).map(w=>element('p','warning',w))),element('p','hint','Revisão visual humana necessária.'));}
+ $('workerContact').textContent=data.worker_last?((Date.now()/1000-data.worker_last<45?'Online · ':'Último contato · ')+new Date(data.worker_last*1000).toLocaleTimeString()):'Sem registro';
  }catch(e){$('stageNote').textContent=e.message;}
 }
 $('showSample').onclick=()=>show('sample',sample);$('showFinal').onclick=()=>show('video',final);
