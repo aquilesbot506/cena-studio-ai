@@ -213,7 +213,7 @@ function send(auto){
   if(!$('name').value.trim()){$('name').value=$('videos').files[0].name.replace(/\.[^.]+$/,'')}
   if(!f.reportValidity())return;
   $('style').value=STYLE_FOR[mode()];
-  const data=new FormData(f);if(!$('look').value)data.set('look',mode()==='commercial'?'Natural':'Cinematic Contrast');
+  const data=new FormData(f);if(auto==='pro'){const detail=[data.get('prompt'),$('autoHeadline').value?'Título solicitado: '+$('autoHeadline').value:'',$('autoCta').value?'Chamada solicitada: '+$('autoCta').value:''].filter(Boolean).join('\n');data.set('prompt',detail.slice(0,6000));}if(!$('look').value)data.set('look',mode()==='commercial'?'Natural':'Cinematic Contrast');
   $('proCreate').disabled=$('autoCreate').disabled=$('upload').disabled=true;bar.hidden=false;bar.value=0;msg.className='';msg.textContent='Enviando filmagens…';
   const x=new XMLHttpRequest();x.open('POST','/api/projects');x.setRequestHeader('X-Studio-CSRF',csrf);
   x.upload.onprogress=e=>{if(e.lengthComputable)bar.value=100*e.loaded/e.total};
