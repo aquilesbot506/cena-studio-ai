@@ -8,6 +8,8 @@ import signal
 import subprocess
 import tempfile
 import time
+import queue
+import threading
 import urllib.request
 from urllib.parse import urlsplit
 from pathlib import Path
@@ -76,7 +78,21 @@ def main():
         base = "/api/pro/worker/jobs/" + job["project"] + "/" + job["id"]
         work = Path(tempfile.mkdtemp(prefix="job-", dir=args.work_root))
         container_name = None
+        proc = None
+        def progress(stage=None, tool=None):
+            payload=json.dumps({"stage":stage,"tool":tool}).encode()
+            req=urllib.request.Request(url+base+"/progress",method="POST",data=payload,headers={"Authorization":"Bearer "+token,"Content-Type":"application/json"})
+            with opener.open(req,timeout=15) as resp:
+                if json.load(resp).get("cancel"): raise RuntimeError("Cancelamento solicitado")
+        def clean_container():
+            if container_name:
+                subprocess.run(["docker","rm","-f",container_name],stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,timeout=30,check=False)
+        def send_sample():
+            samples=list(work.glob("cena-pro-*/CENA-SAMPLE.mp4"))
+            if len(samples)!=1 or samples[0].is_symlink() or not samples[0].is_file() or work not in samples[0].resolve().parents: raise RuntimeError("Amostra ausente")
+            with samples[0].open("rb") as f, call(base+"/sample","POST",f,samples[0].stat().st_size): pass
         try:
+            progress("download")
             bundle = work/"input.zip"
             with call(base+"/bundle") as response, bundle.open("xb") as f:
                 shutil.copyfileobj(response, f)
@@ -84,7 +100,8 @@ def main():
             env = {k:v for k,v in os.environ.items() if not k.startswith("CENA_PRO_WORKER")}
             if args.docker:
                 container_name = "cena-pro-job-" + job["id"]
-                env.update(ANTHROPIC_AUTH_TOKEN=key, ANTHROPIC_MODEL=args.model)
+                model=job.get("model") or args.model
+                env.update(ANTHROPIC_AUTH_TOKEN=key, ANTHROPIC_MODEL=model)
                 cmd = ["docker", "run", "--rm", "--init", "--name", container_name,
                        "--network", "cena-pro-editor-net", "--user", "1000:1000",
                        "--cap-drop", "ALL", "--security-opt", "no-new-privileges:true",
@@ -93,25 +110,48 @@ def main():
                        "--mount", "type=bind,source="+str(runner)+",target=/opt/pro-runner.py,readonly",
                        "--env", "ANTHROPIC_AUTH_TOKEN", "--env", "ANTHROPIC_MODEL",
                        "--env", "ANTHROPIC_BASE_URL=http://omniroute:20128",
-                       "--env", "ANTHROPIC_DEFAULT_SONNET_MODEL="+args.model,
-                       "--env", "ANTHROPIC_DEFAULT_OPUS_MODEL="+args.model,
-                       "--env", "ANTHROPIC_DEFAULT_HAIKU_MODEL="+args.model,
+                       "--env", "ANTHROPIC_DEFAULT_SONNET_MODEL="+model,
+                       "--env", "ANTHROPIC_DEFAULT_OPUS_MODEL="+model,
+                       "--env", "ANTHROPIC_DEFAULT_HAIKU_MODEL="+model,
                        "--env", "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1",
                        "cena-pro-editor:0.7.0-local", "python3", "/opt/pro-runner.py", "/work/input.zip",
                        "--work-root", "/work", "--headless", "--container-agent"]
             else:
                 cmd = [os.sys.executable, str(runner), str(bundle), "--work-root", str(work), "--headless"]
-            proc = subprocess.Popen(cmd, cwd=work, env=env, start_new_session=True)
-            try:
-                code = proc.wait(timeout=90*60)
-            except subprocess.TimeoutExpired:
-                os.killpg(proc.pid, signal.SIGTERM)
-                try:
-                    proc.wait(timeout=15)
-                except subprocess.TimeoutExpired:
-                    os.killpg(proc.pid, signal.SIGKILL)
-                    proc.wait()
-                raise RuntimeError("Limite de execução atingido")
+            proc = subprocess.Popen(cmd, cwd=work, env=env, start_new_session=True, stdout=subprocess.PIPE, text=True, errors="replace", bufsize=1)
+            events=queue.Queue(maxsize=300)
+            def read_events():
+                for line in proc.stdout:
+                    line=line.strip()
+                    if line.startswith(("CENA_STAGE ","CENA_TOOL ")) or line=="CENA_VALIDATED":
+                        try: events.put(line,timeout=2)
+                        except queue.Full: pass
+            reader=threading.Thread(target=read_events,daemon=True)
+            reader.start()
+            deadline=time.monotonic()+90*60
+            last_poll=0
+            validated=False
+            sample_sent=False
+            while proc.poll() is None or reader.is_alive() or not events.empty():
+                if time.monotonic()>deadline: raise RuntimeError("Limite de execução atingido")
+                if time.monotonic()-last_poll>=10:
+                    progress()
+                    last_poll=time.monotonic()
+                try: event=events.get(timeout=1)
+                except queue.Empty: continue
+                if event.startswith("CENA_STAGE "):
+                    stage=event.split(" ",1)[1]
+                    progress(stage)
+                    print("Etapa:",stage,flush=True)
+                    if stage=="final" and not sample_sent:
+                        send_sample()
+                        sample_sent=True
+                elif event.startswith("CENA_TOOL "):
+                    progress(tool=event.split(" ",1)[1])
+                elif event=="CENA_VALIDATED": validated=True
+            code=proc.wait()
+            if args.docker and not validated: raise RuntimeError("Contrato editorial não validado")
+            progress("upload")
             videos = list(work.glob("cena-pro-*/CENA-FINAL.mp4"))
             if code or len(videos) != 1 or videos[0].is_symlink() or not videos[0].is_file() or work not in videos[0].resolve().parents:
                 raise RuntimeError("Claude não entregou um candidato final no local contratado")
@@ -119,6 +159,12 @@ def main():
                 result = json.load(response)
             print("Candidato recebido:", result["version"], "— arquivos preservados em", work, flush=True)
         except Exception as exc:
+            clean_container()
+            if proc and proc.poll() is None:
+                os.killpg(proc.pid, signal.SIGTERM)
+                try: proc.wait(timeout=15)
+                except subprocess.TimeoutExpired:
+                    os.killpg(proc.pid, signal.SIGKILL); proc.wait()
             print("Tarefa falhou:", type(exc).__name__, "— confira", work, flush=True)
             try:
                 with call(base+"/error", "POST", b""):
@@ -128,8 +174,7 @@ def main():
             if args.once:
                 return 1
         finally:
-            if container_name:
-                subprocess.run(["docker","rm","-f",container_name], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=30, check=False)
+            clean_container()
         if args.once:
             return 0
 
