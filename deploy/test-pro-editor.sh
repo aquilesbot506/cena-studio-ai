@@ -23,7 +23,7 @@ EOF
 docker run --rm --init --network none --cap-drop ALL --security-opt no-new-privileges:true \
   --cpus 2 --memory 4g --pids-limit 512 --shm-size 512m \
   --mount "type=bind,source=$work,target=/work" \
-  cena-pro-editor:0.7.0-local bash -ec '
+  "${CENA_PRO_TEST_IMAGE:-cena-pro-editor:0.7.0-local}" bash -ec '
     claude --version
     ffmpeg -hide_banner -loglevel error -f lavfi -i color=c=black:s=540x960:r=30 -t 2 -threads 2 -c:v libx264 -pix_fmt yuv420p ffmpeg-test.mp4
     ~/.claude/skills/editor-video/.venv/bin/python -c "import cv2,numpy,onnxruntime,ctranslate2,faster_whisper; print(\"IMPORTS OK\")"
