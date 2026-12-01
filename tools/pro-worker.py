@@ -94,6 +94,8 @@ def main():
             with samples[0].open("rb") as f, call(base+"/sample","POST",f,samples[0].stat().st_size): pass
         try:
             progress("download")
+            lut=runner.parent.parent/"static"/"luts"/"cena.cube"
+            if lut.is_file(): shutil.copyfile(lut,work/"cena.cube")
             bundle = work/"input.zip"
             with call(base+"/bundle") as response, bundle.open("xb") as f:
                 shutil.copyfileobj(response, f)
