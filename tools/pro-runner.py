@@ -8,6 +8,7 @@ import subprocess
 import tempfile
 import zipfile
 import math
+import re
 from pathlib import Path, PurePosixPath
 
 
@@ -80,6 +81,10 @@ def professional(claude, work, skill, meta):
     # This call is independent of the agent's claims: HyperFrames must actually render.
     subprocess.run(["hyperframes","render","--output",str(motion),"--quality","draft"],cwd=work/"motion",check=True,timeout=900)
     motion_info=inspect_video("motion-render.mp4",min_seconds=1,max_seconds=8)
+    hashes=subprocess.check_output(["ffmpeg","-v","error","-threads","2","-i",str(motion),"-vf","fps=2,scale=64:64","-f","framemd5","-"],text=True,timeout=60)
+    frame_hashes={line.rsplit(",",1)[-1].strip() for line in hashes.splitlines() if line and not line.startswith("#")}
+    if len(frame_hashes)<2: raise RuntimeError("Motion estático: composição sem mudança visual detectável")
+    motion_info["distinct_sampled_frames"]=len(frame_hashes)
     stage("sample")
     sample_max=min(15,duration)
     sample_min=min(8,duration)
@@ -93,7 +98,16 @@ def professional(claude, work, skill, meta):
     review=json.loads(artifact("REVIEW.json").read_text(encoding="utf-8"))
     if not isinstance(review,dict) or not review:
         raise RuntimeError("Revisão inválida")
-    (work/"technical-review.json").write_text(json.dumps({"motion":motion_info,"sample":sample_info,"final":final_info,"human_review_required":True},indent=2),encoding="utf-8")
+    qc=subprocess.run(["ffmpeg","-nostdin","-hide_banner","-threads","2","-i",str(artifact("CENA-FINAL.mp4")),"-vf","blackdetect=d=0.1:pix_th=0.1","-af","ebur128=peak=true","-f","null","-"],stdout=subprocess.DEVNULL,stderr=subprocess.PIPE,text=True,timeout=900,check=True)
+    lufs=re.findall(r"I:\s*(-?\d+(?:\.\d+)?)\s*LUFS",qc.stderr)
+    peaks=re.findall(r"Peak:\s*(-?\d+(?:\.\d+)?)\s*dBFS",qc.stderr)
+    loudness=float(lufs[-1]) if lufs else None
+    peak=float(peaks[-1]) if peaks else None
+    warnings=[]
+    if loudness is None or not -15.5<=loudness<=-12.5: warnings.append("Loudness fora de -14 ± 1,5 LUFS ou não medido")
+    if peak is None or peak>-1: warnings.append("Pico acima de -1 dBTP ou não medido")
+    if "black_start:" in qc.stderr: warnings.append("Trechos escuros detectados; revisar intenção visual")
+    (work/"technical-review.json").write_text(json.dumps({"motion":motion_info,"sample":sample_info,"final":final_info,"lufs":loudness,"peak":peak,"warnings":warnings,"human_review_required":True},indent=2),encoding="utf-8")
     print("CENA_VALIDATED",flush=True)
     return 0
 
