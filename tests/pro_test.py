@@ -58,11 +58,31 @@ with tempfile.TemporaryDirectory() as tmp:
     assert result.status_code==200
     result.close()
     assert c.post(base+"/result",headers=headers,data=b"invalid").status_code==400
-    result=c.post(base+"/result",headers=headers,data=b"candidate")
+    assert c.post(base+"/result",headers=headers,data=b"candidate").status_code==400
+    assert c.post(base+"/progress",headers=headers,json={"stage":"sample"}).status_code==200
+    assert c.post(base+"/sample",headers=headers,data=b"candidate").status_code==201
+    assert c.get("/api/pro/"+pid+"/sample/"+job["id"]).status_code==200
+    assert c.post(base+"/progress",headers=headers,json={"stage":"upload"}).status_code==200
+    delivery={**headers,"X-Cena-Pro-Review":json.dumps({"motion":{"distinct_sampled_frames":3},"lufs":-14,"peak":-1.2,"warnings":[]})}
+    result=c.post(base+"/result",headers=delivery,data=b"candidate")
     assert result.status_code==201, result.data
     version=result.json["version"]
     assert (p/"pro"/(version+".mp4")).read_bytes()==b"candidate"
     assert c.post(base+"/result",headers=headers,data=b"candidate").status_code==409
     assert not (p/"export.mp4").exists()
     assert c.get("/api/pro/"+pid+"/video/"+version).status_code==200
+    status=c.get("/api/pro/"+pid+"/status").json
+    assert status["job"]["quality"]["motion_frames"]==3 and status["worker_last"]
+    second=c.post("/api/pro/"+pid+"/queue",json={"authorize":True,"revision":"nova abertura","model":"cena-studio-ai"}).json
+    assert second["model"]=="cena-studio-ai"
+    assert c.post("/api/pro/"+pid+"/cancel",json={}).json["status"]=="cancelled"
+    assert c.post("/api/pro/worker/claim",headers=headers).json["job"] is None
+    third=c.post("/api/pro/"+pid+"/queue",json={"authorize":True}).json
+    c.post("/api/pro/worker/claim",headers=headers)
+    base="/api/pro/worker/jobs/"+pid+"/"+third["id"]
+    assert c.post("/api/pro/"+pid+"/cancel",json={}).json["cancel_requested"]
+    assert c.post(base+"/progress",headers=headers,json={}).json["cancel"]
+    assert c.post(base+"/error",headers=headers).status_code==200
+    assert c.get("/api/pro/"+pid+"/status").json["job"]["status"]=="cancelled"
+    assert (p/"pro"/(version+".mp4")).exists()
     print("PRO smoke: OK (mock media probe; real Claude and codecs not tested)")
