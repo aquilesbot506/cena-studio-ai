@@ -54,10 +54,11 @@ def main():
         internal = subprocess.check_output(["docker","network","inspect","-f","{{.Internal}}","cena-pro-editor-net"], text=True).strip()
         if internal != "true": ap.error("Rede PRO não é interna")
     opener = urllib.request.build_opener(NoRedirect())
-    def call(path, method="GET", data=None, length=None):
+    def call(path, method="GET", data=None, length=None, extra_headers=None):
         headers = {"Authorization": "Bearer " + token}
         if length is not None:
             headers.update({"Content-Length": str(length), "Content-Type": "application/octet-stream"})
+        headers.update(extra_headers or {})
         req = urllib.request.Request(url+path, method=method, data=data, headers=headers)
         return opener.open(req, timeout=180)
     while True:
@@ -157,7 +158,14 @@ def main():
             videos = list(work.glob("cena-pro-*/CENA-FINAL.mp4"))
             if code or len(videos) != 1 or videos[0].is_symlink() or not videos[0].is_file() or work not in videos[0].resolve().parents:
                 raise RuntimeError("Claude não entregou um candidato final no local contratado")
-            with videos[0].open("rb") as f, call(base+"/result", "POST", f, videos[0].stat().st_size) as response:
+            report_headers={}
+            if args.docker:
+                report=videos[0].parent/"technical-review.json"
+                if report.is_symlink() or not report.is_file() or report.stat().st_size>8192: raise RuntimeError("Relatório técnico ausente")
+                raw=json.dumps(json.loads(report.read_text()),ensure_ascii=True,separators=(",",":"))
+                if len(raw)>4096: raise RuntimeError("Relatório técnico excede limite")
+                report_headers["X-Cena-Pro-Review"]=raw
+            with videos[0].open("rb") as f, call(base+"/result", "POST", f, videos[0].stat().st_size,report_headers) as response:
                 result = json.load(response)
             print("Candidato recebido:", result["version"], "— arquivos preservados em", work, flush=True)
         except Exception as exc:
