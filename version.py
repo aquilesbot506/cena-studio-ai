@@ -1,1 +1,1 @@
-VERSION = "0.7.0-pro-alpha"
+VERSION = "0.7.1-pro-beta"
