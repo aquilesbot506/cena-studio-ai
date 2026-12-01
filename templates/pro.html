@@ -1,56 +1,88 @@
 {% extends "base.html" %}
-{% block title %}Editor PRO — CENA Studio AI{% endblock %}
-{% block heading %}Editor PRO{% endblock %}
+{% block title %}{{ project.name }} · CENA Studio PRO{% endblock %}
+{% block heading %}Creative Control Room{% endblock %}
 {% block content %}
-<div class="panel">
-  <h2>{{ project.name }} — Editor PRO</h2>
-  <p>Motor licenciado externo (Claude + editor-video). Envie o material para o computador editor, revise a amostra e importe o resultado. O motor não está incluído neste servidor. A fila só avança se um worker compatível estiver ativo.</p>
-  <p><a class="btn" href="/project/{{ pid }}">Voltar ao projeto</a> <a class="btn primary" href="/api/pro/{{ pid }}/bundle">Baixar filmagens e briefing</a></p>
-  <p>Fila PRO: <strong>{{ job.get("status", "sem tarefa") }}</strong> {{ job.get("error", "") }}</p>
-  <label><input type="checkbox" id="authorize"> Autorizo a transferência dos originais ao worker e o processamento pelo provedor de IA configurado nele, respeitando os direitos de uso.</label>
-  <button id="queue" class="primary" type="button">Enviar para edição PRO</button> <a class="btn" href="/project/{{ pid }}/pro">Atualizar estado</a>
-  <p>No computador com o EDIT IA PRO instalado, execute o assistente <code>tools/pro-runner.py</code> com o ZIP baixado ou abra a pasta extraída no Claude Code e peça para ler BRIEFING.md e projeto-cena.json.</p>
-  <form id="import" enctype="multipart/form-data">
-    <label for="video">Importar prévia ou vídeo final (MP4)</label>
-    <input id="video" name="video" type="file" accept=".mp4" required>
-    <button class="primary" type="submit">Salvar nova versão</button>
-  </form>
-  <p id="status" role="status"></p>
-</div>
-<div class="panel">
-  <h2>Versões externas</h2>
-  <p>Estas versões são independentes dos renders automáticos. Confira qualidade, áudio e resolução antes de postar.</p>
-  {% for v in versions %}
-  <div style="margin: 16px 0">
-    <video controls preload="metadata" style="max-width:100%;max-height:440px" src="/api/pro/{{ pid }}/video/{{ v.stem }}"></video>
-    <p><a class="btn" href="/api/pro/{{ pid }}/video/{{ v.stem }}?download=1">Baixar versão {{ v.stem[:8] }}</a></p>
-  </div>
-  {% else %}<p>Nenhuma versão externa importada.</p>{% endfor %}
+<section class="pro-hero">
+  <div><div class="eyebrow"><span class="red-dot"></span> CENA / AUTONOMOUS CREATIVE STUDIO</div>
+  <h2>{{ project.name }}</h2><p>Direção, motion, cor e finalização por IA · execução no servidor</p></div>
+  <div class="hero-right"><span class="tech">{{ project.format }} · {{ project.duration }}s</span><a class="btn ghost" href="/project/{{ pid }}">Projeto original</a></div>
+</section>
+<div class="pro-layout">
+  <section class="pro-main">
+    <div class="panel pro-viewer">
+      <div class="pro-heading"><div><div class="eyebrow">01 / VISUAL OUTPUT</div><h2>Monitor de edição</h2></div><span id="viewLabel" class="tech">SEM MÍDIA PRO</span></div>
+      <div id="monitor" class="pro-screen"><div class="reticle"></div><div id="emptyView"><div class="play-symbol">▷</div><p>A amostra e o candidato final aparecerão aqui.</p></div><video id="player" controls playsinline preload="metadata" hidden></video></div>
+      <div class="actions"><button id="showSample" disabled>Ver amostra</button><button id="showFinal" disabled>Ver final</button><a id="download" class="btn primary" hidden>Baixar MP4</a></div>
+    </div>
+    <div class="panel"><div class="pro-heading"><div><div class="eyebrow">02 / PIPELINE</div><h2>Produção em tempo real</h2></div><span id="jobState" class="tech">SEM TAREFA</span></div>
+      <div id="pipeline" class="pro-pipeline"></div><div class="pro-meter"><i id="meter"></i></div><p id="stageNote" class="hint">As etapas indicam marcos, não tempo restante.</p>
+      <div class="pro-log"><div class="eyebrow">ATIVIDADE DO AGENTE</div><div id="events" role="log" aria-live="polite">Nenhuma atividade ainda.</div></div>
+    </div>
+    <div class="panel"><div class="eyebrow">03 / VERSIONS</div><h2>Histórico de candidatos</h2><div id="versions" class="pro-versions"></div><p class="hint">Nenhum resultado substitui a edição anterior automaticamente. Aprove visualmente antes de publicar.</p></div>
+  </section>
+  <aside class="pro-side">
+    <div class="panel"><div class="eyebrow">CREATIVE ENGINE</div><h2>Direção profissional</h2>
+      <label for="model">Modelo · OmniRoute</label><select id="model"><option value="antigravity/claude-sonnet-4-6">Sonnet 4.6 · recomendado</option><option value="antigravity/claude-opus-4-6-thinking">Opus 4.6 · complexo</option><option value="cena-studio-ai">Combo CENA</option></select>
+      <p class="hint">Sonnet foi testado neste servidor; os outros modelos dependem da disponibilidade e compatibilidade do gateway.</p>
+      <label for="revision">Briefing adicional / revisão</label><textarea id="revision" maxlength="3000" placeholder="Ex.: mais destaque para o painel LED, callouts rastreados, efeitos sonoros sincronizados…"></textarea>
+      <p class="hint">Uma revisão gera uma nova edição a partir dos originais; não altera versões anteriores.</p>
+      <label class="check"><input type="checkbox" id="authorize"> Autorizo o processamento das filmagens pelo worker e pelo provedor de IA configurado, respeitando os direitos de uso.</label>
+      <div class="pro-controls"><button id="queue" class="primary big">Iniciar edição PRO</button><button id="cancel" disabled>Cancelar tarefa</button></div>
+      <p id="status" role="status" class="error"></p>
+    </div>
+    <div class="panel"><div class="eyebrow">RUNTIME</div><h2>Servidor CENA</h2><div class="pro-spec"><span>Motor editorial</span><b>EDIT IA PRO</b><span>Composição</span><b>HyperFrames</b><span>Renderização</span><b>FFmpeg / CPU</b><span>Limites por tarefa</span><b>2 CPU · 4 GB</b><span>Execução</span><b>1 tarefa / vez</b><span>Último contato</span><b id="workerContact">—</b></div><p class="hint">O processamento não depende do navegador estar aberto.</p></div>
+    <details class="panel"><summary>Transferência e importação manual</summary><p><a class="btn" href="/api/pro/{{ pid }}/bundle">Baixar filmagens e briefing</a></p><form id="import" enctype="multipart/form-data"><label for="video">Importar MP4</label><input id="video" name="video" type="file" accept=".mp4" required><div class="actions"><button type="submit">Salvar versão</button></div></form></details>
+  </aside>
 </div>
 {% endblock %}
 {% block scripts %}
 <script>
-document.getElementById('queue').addEventListener('click',async()=>{
-  const status=document.getElementById('status');
-  if(!document.getElementById('authorize').checked){status.textContent='Autorize o processamento antes de enviar.';return;}
-  const btn=document.getElementById('queue'); btn.disabled=true;
-  try{
-    const r=await fetch('/api/pro/'+{{ pid|tojson }}+'/queue',{method:'POST',headers:{'X-Studio-CSRF':document.querySelector('meta[name=csrf]').content,'Content-Type':'application/json'},body:JSON.stringify({authorize:true})});
-    if(!r.ok)throw new Error('Fila recusou ('+r.status+'). Confira se existe um job ativo.');
-    location.reload();
-  }catch(err){status.textContent=err.message;btn.disabled=false;}
-});
-document.getElementById('import').addEventListener('submit',async e=>{
-  e.preventDefault();
-  const status=document.getElementById('status'), btn=e.target.querySelector('button');
-  btn.disabled=true; status.textContent='Enviando e validando vídeo...';
-  try {
-    const r=await fetch('/api/pro/'+{{ pid|tojson }}+'/import',{method:'POST',headers:{'X-Studio-CSRF':document.querySelector('meta[name=csrf]').content},body:new FormData(e.target)});
-    if(!r.ok) throw new Error('Importação recusada ('+r.status+'). Verifique arquivo, duração e proporção.');
-    const data=await r.json();
-    status.textContent='Versão salva: '+data.width+' × '+data.height;
-    location.reload();
-  }catch(err){status.textContent=err.message;btn.disabled=false;}
-});
+const PID={{ pid|tojson }}, base='/api/pro/'+PID, csrf=document.querySelector('meta[name=csrf]').content;
+const $=id=>document.getElementById(id);
+const stages=[['download','Originais'],['analysis','Direção'],['motion','Motion'],['sample','Amostra'],['final','Finalização'],['verify','Validação'],['upload','Entrega']];
+const states={queued:'NA FILA',running:'EM PRODUÇÃO',done:'CANDIDATO PRONTO',error:'FALHOU',cancelled:'CANCELADO'};
+let selected='', sample='', final='', versionSig='', eventSig='', job={}, busy=false;
+function show(kind,id){
+ if(!id)return;
+ const key=kind+id;
+ if(selected===key)return;
+ selected=key; $('player').src=base+'/'+kind+'/'+id;$('player').hidden=false;$('emptyView').hidden=true;
+ $('viewLabel').textContent=kind==='sample'?'AMOSTRA':'CANDIDATO FINAL';
+ $('download').hidden=kind==='sample';$('download').href=base+'/video/'+id+'?download=1';
+}
+function element(tag,cls,text){const n=document.createElement(tag);if(cls)n.className=cls;if(text!==undefined)n.textContent=text;return n}
+async function request(path,body){
+ const r=await fetch(base+path,{method:'POST',headers:{'X-Studio-CSRF':csrf,'Content-Type':'application/json'},body:JSON.stringify(body)});
+ if(!r.ok)throw Error('A ação foi recusada (HTTP '+r.status+'). Atualize a página se necessário.');
+ return r.json();
+}
+function buttons(){
+ const active=['queued','running'].includes(job.status);
+ $('queue').disabled=busy||active;$('cancel').disabled=busy||!active||!!job.cancel_requested;
+ $('model').disabled=active;$('revision').disabled=active;
+}
+async function refresh(){
+ try{
+ const r=await fetch(base+'/status',{cache:'no-store'});if(!r.ok)throw Error('Sem conexão com o Studio');
+ const data=await r.json();job=data.job||{};buttons();
+ $('jobState').textContent=job.cancel_requested&&job.status==='running'?'CANCELANDO':states[job.status]||'SEM TAREFA';
+ $('jobState').dataset.state=job.status||'idle';
+ $('stageNote').textContent=job.error||'Marcos verificados do fluxo; não representam previsão de tempo.';
+ const idx=stages.findIndex(v=>v[0]===job.stage), done=job.status==='done';
+ $('pipeline').replaceChildren(...stages.map(([key,label],i)=>{const el=element('div','pro-step '+(done||i<idx&&job.status!=='queued'?'complete':i===idx&&job.status==='running'?'current':''));el.append(element('span','step-num',String(i+1).padStart(2,'0')),element('span','',label));return el}));
+ $('meter').style.width=(done?100:job.status==='running'?Math.max(4,idx/stages.length*100):0)+'%';
+ const es=JSON.stringify(job.events||[]);if(es!==eventSig){eventSig=es;const entries=(job.events||[]).slice(-35);$('events').replaceChildren(...(entries.length?entries.map(e=>element('div','log-line',new Date(e.time*1000).toLocaleTimeString()+'  '+e.message)):[element('div','','Nenhuma atividade registrada.') ]));$('events').scrollTop=$('events').scrollHeight;}
+ sample=job.sample||'';final=job.version||(data.versions||[])[0]||'';$('showSample').disabled=!sample;$('showFinal').disabled=!final;
+ if(!selected){if(final)show('video',final);else if(sample)show('sample',sample);}
+ if(job.status==='done'&&job.version&&selected==='sample'+sample)show('video',job.version);
+ const vs=JSON.stringify(data.versions||[]);if(vs!==versionSig){versionSig=vs;$('versions').replaceChildren(...(data.versions||[]).map((id,i)=>{const row=element('div','version-row');row.append(element('span','',i===0?'Mais recente · '+id.slice(0,8):'Versão · '+id.slice(0,8)));const b=element('button','','Assistir');b.onclick=()=>show('video',id);const a=element('a','btn','Baixar');a.href=base+'/video/'+id+'?download=1';row.append(b,a);return row}));if(!data.versions.length)$('versions').append(element('p','hint','Ainda não há candidatos.'));}
+ $('workerContact').textContent=data.worker_last?new Date(data.worker_last*1000).toLocaleTimeString():'Sem registro';
+ }catch(e){$('stageNote').textContent=e.message;}
+}
+$('showSample').onclick=()=>show('sample',sample);$('showFinal').onclick=()=>show('video',final);
+$('queue').onclick=async()=>{if(!$('authorize').checked){$('status').textContent='Autorize o processamento antes de iniciar.';return;}busy=true;buttons();try{await request('/queue',{authorize:true,model:$('model').value,revision:$('revision').value});$('status').textContent='';selected='';await refresh();}catch(e){$('status').textContent=e.message}finally{busy=false;buttons()}};
+$('cancel').onclick=async()=>{if(!confirm('Cancelar esta tarefa? Os candidatos anteriores serão preservados.'))return;busy=true;buttons();try{await request('/cancel',{});await refresh()}catch(e){$('status').textContent=e.message}finally{busy=false;buttons()}};
+$('import').onsubmit=async e=>{e.preventDefault();try{const r=await fetch(base+'/import',{method:'POST',headers:{'X-Studio-CSRF':csrf},body:new FormData(e.target)});if(!r.ok)throw Error('Importação recusada');const data=await r.json();await refresh();show('video',data.version);}catch(err){$('status').textContent=err.message}};
+refresh();setInterval(refresh,3000);
 </script>
 {% endblock %}
