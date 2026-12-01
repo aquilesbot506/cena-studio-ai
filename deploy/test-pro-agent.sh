@@ -17,7 +17,7 @@ docker run --rm --init --network cena-pro-editor-net --user 1000:1000 \
   -e ANTHROPIC_MODEL="$model" -e ANTHROPIC_DEFAULT_SONNET_MODEL="$model" \
   -e ANTHROPIC_DEFAULT_OPUS_MODEL="$model" -e ANTHROPIC_DEFAULT_HAIKU_MODEL="$model" \
   -e CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1 \
-  cena-pro-editor:0.7.0-local claude -p --model "$model" --permission-mode default \
+  "${CENA_PRO_TEST_IMAGE:-cena-pro-editor:0.7.0-local}" claude -p --model "$model" --permission-mode default \
   --settings '{"sandbox":{"enabled":false}}' \
   --tools 'Bash,Read' --allowedTools 'Bash(ffmpeg *)' Read -- \
   'Leia /home/node/.claude/skills/editor-video/SKILL.md e use FFmpeg para gerar um MP4 vertical 540x960 com 3 segundos e fundo preto, em /work/agent-test.mp4. Não instale nada.'
