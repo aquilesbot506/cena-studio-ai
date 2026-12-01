@@ -80,8 +80,9 @@ def main():
         work = Path(tempfile.mkdtemp(prefix="job-", dir=args.work_root))
         container_name = None
         proc = None
-        def progress(stage=None, tool=None):
-            payload=json.dumps({"stage":stage,"tool":tool}).encode()
+        failure_code="agent_failed"
+        def progress(stage=None, tool=None, repair=None):
+            payload=json.dumps({"stage":stage,"tool":tool,"repair":repair}).encode()
             req=urllib.request.Request(url+base+"/progress",method="POST",data=payload,headers={"Authorization":"Bearer "+token,"Content-Type":"application/json"})
             with opener.open(req,timeout=15) as resp:
                 if json.load(resp).get("cancel"): raise RuntimeError("Cancelamento solicitado")
@@ -128,7 +129,7 @@ def main():
             def read_events():
                 for line in proc.stdout:
                     line=line.strip()
-                    if line.startswith(("CENA_STAGE ","CENA_TOOL ")) or line=="CENA_VALIDATED":
+                    if line.startswith(("CENA_STAGE ","CENA_TOOL ","CENA_REPAIR ","CENA_FAILURE ")) or line=="CENA_VALIDATED":
                         try: events.put(line,timeout=2)
                         except queue.Full: pass
             reader=threading.Thread(target=read_events,daemon=True)
@@ -153,6 +154,11 @@ def main():
                         sample_sent=True
                 elif event.startswith("CENA_TOOL "):
                     progress(tool=event.split(" ",1)[1])
+                elif event.startswith("CENA_REPAIR "):
+                    repair=event.split(" ",1)[1]
+                    progress(repair=repair)
+                    print("Reparo automático:",repair,flush=True)
+                elif event.startswith("CENA_FAILURE "): failure_code=event.split(" ",1)[1]
                 elif event=="CENA_VALIDATED": validated=True
             code=proc.wait()
             if args.docker and not validated: raise RuntimeError("Contrato editorial não validado")
@@ -179,7 +185,7 @@ def main():
                     os.killpg(proc.pid, signal.SIGKILL); proc.wait()
             print("Tarefa falhou:", type(exc).__name__, "— confira", work, flush=True)
             try:
-                with call(base+"/error", "POST", b""):
+                with call(base+"/error", "POST", json.dumps({"code":failure_code}).encode(), extra_headers={"Content-Type":"application/json"}):
                     pass
             except Exception:
                 print("Não foi possível comunicar a falha; a reserva expira.", flush=True)
