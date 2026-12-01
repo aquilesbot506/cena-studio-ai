@@ -328,6 +328,17 @@ def register(app, root, pid_path, load, probe, csrf):
                 job = active_job(p, ident)
                 if job.get("cancel_requested"): abort(409,"Cancelamento solicitado")
                 if job.get("contract")==2 and (not info.get("audio") or abs(info["duration"]-load(p)["duration"])>max(1.0,load(p)["duration"]*.08)): abort(400,"Áudio ou duração fora do padrão PRO")
+                if job.get("contract")==2:
+                    raw=request.headers.get("X-Cena-Pro-Review","")
+                    try: report=json.loads(raw) if len(raw)<=4096 else None
+                    except ValueError: report=None
+                    if not isinstance(report,dict) or not job.get("sample") or job.get("stage")!="upload": abort(400,"Contrato editorial incompleto")
+                    motion=report.get("motion")
+                    if not isinstance(motion,dict) or not isinstance(motion.get("distinct_sampled_frames"),int) or motion["distinct_sampled_frames"]<2: abort(400,"Motion não validado")
+                    def metric(name):
+                        v=report.get(name)
+                        return v if isinstance(v,(int,float)) and -200<=v<=100 else None
+                    job["quality"]={"lufs":metric("lufs"),"peak":metric("peak"),"motion_frames":motion["distinct_sampled_frames"],"warnings":[str(w)[:150] for w in (report.get("warnings") if isinstance(report.get("warnings"),list) else [])[:5]],"human_review_required":True}
                 tmp.replace(dest / (version + ".mp4"))
                 job.update(status="done", version=version, stage="upload")
                 write_job(p, job)
