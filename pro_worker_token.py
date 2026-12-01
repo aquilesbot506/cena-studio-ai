@@ -6,7 +6,7 @@ import re
 import secrets
 from pathlib import Path
 
-PATHS = re.compile(r"^/api/pro/worker/(claim|jobs/[0-9a-f-]{36}/[0-9a-f]{32}/(bundle|result|error|progress))$")
+PATHS = re.compile(r"^/api/pro/worker/(claim|jobs/[0-9a-f-]{36}/[0-9a-f]{32}/(bundle|result|error|progress|sample))$")
 
 
 def token_file(root):
