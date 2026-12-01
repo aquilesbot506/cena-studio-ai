@@ -262,6 +262,34 @@ def register(app, root, pid_path, load, probe, csrf):
             write_job(p, job)
         return {"status": "error"}
 
+    @app.get("/api/pro/<pid>/sample/<ident>")
+    def pro_sample(pid,ident):
+        p=pid_path(pid)
+        if len(ident)!=32 or any(c not in "0123456789abcdef" for c in ident): abort(404)
+        return send_from_directory(p/"pro-samples",ident+".mp4",mimetype="video/mp4",conditional=True)
+
+    @app.post("/api/pro/worker/jobs/<pid>/<ident>/sample")
+    def pro_worker_sample(pid,ident):
+        p=pid_path(pid)
+        with JOB_LOCK: active_job(p,ident)
+        if not request.content_length or request.content_length>min(app.config["MAX_CONTENT_LENGTH"],250*1024*1024): abort(400)
+        dest=p/"pro-samples"; dest.mkdir(exist_ok=True)
+        tmp=dest/(uuid.uuid4().hex+".partial")
+        try:
+            with tmp.open("xb") as f: shutil.copyfileobj(request.stream,f)
+            if tmp.stat().st_size!=request.content_length: abort(400)
+            try: info=probe(tmp)
+            except Exception: abort(400,"Amostra inválida")
+            if not .5<=info["duration"]<=16: abort(400)
+            with JOB_LOCK:
+                job=active_job(p,ident)
+                if job.get("cancel_requested"): abort(409)
+                tmp.replace(dest/(ident+".mp4"))
+                job["sample"]=ident
+                write_job(p,job)
+            return {"sample":ident},201
+        finally: tmp.unlink(missing_ok=True)
+
     @app.post("/api/pro/worker/jobs/<pid>/<ident>/result")
     def pro_worker_result(pid, ident):
         p = pid_path(pid)
