@@ -8,6 +8,7 @@ import threading
 import uuid
 import zipfile
 from pathlib import Path
+from gate import try_claim_motion
 
 from flask import abort, render_template, request, send_file, send_from_directory, redirect, url_for
 
@@ -49,6 +50,10 @@ def original_files(p, obj):
 
 JOB_LOCK = threading.RLock()
 LEASE = 2 * 60 * 60
+MODELS = ("antigravity/claude-sonnet-4-6", "antigravity/claude-opus-4-6-thinking", "cena-studio-ai")
+STAGES = ("download","analysis","motion","sample","final","verify","upload")
+TOOLS = ("Read","Write","Edit","Glob","Grep","Bash")
+MESSAGES = {"download":"Recebendo filmagens","analysis":"Direção e análise visual","motion":"Composição HyperFrames","sample":"Amostra e revisão","final":"Montagem e finalização","verify":"Validação técnica","upload":"Entregando candidato"}
 
 
 def read_job(p):
@@ -151,12 +156,17 @@ def register(app, root, pid_path, load, probe, csrf):
             old = read_job(p)
             if old.get("status") == "queued" or (old.get("status") == "running" and old.get("lease_until", 0) > time.time()):
                 abort(409, "Já existe uma tarefa ativa")
-            job = {"id": uuid.uuid4().hex, "status": "queued", "created": time.time()}
+            body = request.get_json(silent=True) or {}
+            model = body.get("model", MODELS[0])
+            if model not in MODELS: abort(400,"Modelo inválido")
+            revision = body.get("revision", "")
+            if not isinstance(revision,str) or len(revision)>3000: abort(400,"Revisão inválida")
+            job = {"id": uuid.uuid4().hex, "status": "queued", "created": time.time(),
+                   "model": model, "revision": revision, "stage": "download", "events": [], "contract": 2}
             write_job(p, job)
         return job, 202
 
-    @app.post("/api/pro/worker/claim")
-    def pro_claim():
+    def claim_job():
         with JOB_LOCK:
             jobs = []
             for p in root.iterdir():
@@ -177,6 +187,56 @@ def register(app, root, pid_path, load, probe, csrf):
             write_job(p, job)
             return {"job": {**job, "project": p.name}}
 
+    @app.post("/api/pro/worker/claim")
+    def pro_claim():
+        # Expire abandoned jobs before acquiring the common CPU gate.
+        with JOB_LOCK:
+            for f in root.glob("*/pro-job.json"):
+                job = read_job(f.parent)
+                if job.get("status")=="running" and job.get("lease_until",0)<=time.time():
+                    job.update(status="error",error="Reserva expirada")
+                    write_job(f.parent,job)
+        return try_claim_motion(root,app.extensions.get("cena_ffmpeg_queue",lambda:0),claim_job) or {"job":None}
+
+    @app.get("/api/pro/<pid>/status")
+    def pro_status(pid):
+        p=pid_path(pid)
+        versions=sorted((p/"pro").glob("*.mp4"),key=lambda x:x.stat().st_mtime,reverse=True)
+        return {"job":read_job(p),"versions":[v.stem for v in versions[:100]]}
+
+    @app.post("/api/pro/<pid>/cancel")
+    def pro_cancel(pid):
+        p=pid_path(pid)
+        with JOB_LOCK:
+            job=read_job(p)
+            if job.get("status")=="queued":
+                job.update(status="cancelled")
+            elif job.get("status")=="running":
+                job["cancel_requested"]=True
+            else: abort(409,"Nenhuma tarefa ativa")
+            write_job(p,job)
+        return job
+
+    @app.post("/api/pro/worker/jobs/<pid>/<ident>/progress")
+    def pro_progress(pid,ident):
+        p=pid_path(pid)
+        body=request.get_json(silent=True) or {}
+        with JOB_LOCK:
+            job=active_job(p,ident)
+            stage=body.get("stage")
+            tool=body.get("tool")
+            if stage in STAGES:
+                if STAGES.index(stage)>=STAGES.index(job.get("stage","download")):
+                    job["stage"]=stage
+                event=MESSAGES[stage]
+            elif tool in TOOLS:
+                event="Ferramenta: "+tool
+            else:
+                return {"cancel":bool(job.get("cancel_requested"))}
+            job["events"]=(job.get("events",[])+[{"time":time.time(),"message":event}])[-60:]
+            write_job(p,job)
+            return {"cancel":bool(job.get("cancel_requested"))}
+
     def active_job(p, ident):
         job = read_job(p)
         if job.get("id") != ident or job.get("status") != "running" or job.get("lease_until", 0) <= time.time():
@@ -188,7 +248,9 @@ def register(app, root, pid_path, load, probe, csrf):
         p = pid_path(pid)
         with JOB_LOCK:
             active_job(p, ident)
-        return bundle_for(pid, p, load(p))
+        obj=load(p)
+        obj={**obj,"prompt":obj.get("prompt","")+"\nRevisão solicitada: "+read_job(p).get("revision","")}
+        return bundle_for(pid, p, obj)
 
     @app.post("/api/pro/worker/jobs/<pid>/<ident>/error")
     def pro_worker_error(pid, ident):
@@ -196,7 +258,7 @@ def register(app, root, pid_path, load, probe, csrf):
         with JOB_LOCK:
             job = active_job(p, ident)
             # Do not store provider logs, paths, or potentially sensitive raw errors.
-            job.update(status="error", error="Worker não concluiu. Consulte o terminal do worker.")
+            job.update(status="cancelled" if job.get("cancel_requested") else "error", error="" if job.get("cancel_requested") else "Worker não concluiu. Consulte o terminal do worker.")
             write_job(p, job)
         return {"status": "error"}
 
@@ -225,6 +287,8 @@ def register(app, root, pid_path, load, probe, csrf):
                 abort(400, "Resolução ou duração incompatível com a entrega final")
             with JOB_LOCK:
                 job = active_job(p, ident)
+                if job.get("cancel_requested"): abort(409,"Cancelamento solicitado")
+                if job.get("contract")==2 and (not info.get("audio") or abs(info["duration"]-load(p)["duration"])>max(1.0,load(p)["duration"]*.08)): abort(400,"Áudio ou duração fora do padrão PRO")
                 tmp.replace(dest / (version + ".mp4"))
                 job.update(status="done", version=version)
                 write_job(p, job)
