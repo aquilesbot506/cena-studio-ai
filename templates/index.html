@@ -61,6 +61,7 @@ details.more .row { margin-top: 10px; }
 </style>
 {% endblock %}
 {% block content %}
+<section class="home-hero"><div><div class="eyebrow"><span class="red-dot"></span> CENA / CREATIVE OPERATING SYSTEM</div><h2>Seu estúdio. Inteligência em cena.</h2><p>Produção cinematográfica, composição e renderização no servidor.</p></div><div class="hero-right"><span class="tech">PRO ENGINE · HYPERFRAMES</span></div></section>
 <div class="prod">
 <form class="composer" id="form" novalidate>
   <h2>Novo vídeo</h2>
@@ -128,7 +129,8 @@ details.more .row { margin-top: 10px; }
   </div></section>
 
   <div class="go">
-    <button type="button" id="autoCreate" class="primary big">Criar vídeo automaticamente</button>
+    <button type="button" id="proCreate" class="primary big">Criar vídeo PRO</button>
+    <button type="button" id="autoCreate">Montagem automática (modo clássico)</button>
     <progress id="uploadProgress" max="100" value="0" hidden></progress>
     <p id="message" role="status"></p>
     <button type="submit" id="upload" class="ghost">Só enviar as filmagens, sem criar agora</button>
@@ -212,20 +214,22 @@ function send(auto){
   if(!f.reportValidity())return;
   $('style').value=STYLE_FOR[mode()];
   const data=new FormData(f);if(!$('look').value)data.set('look',mode()==='commercial'?'Natural':'Cinematic Contrast');
-  $('autoCreate').disabled=$('upload').disabled=true;bar.hidden=false;bar.value=0;msg.className='';msg.textContent='Enviando filmagens…';
+  $('proCreate').disabled=$('autoCreate').disabled=$('upload').disabled=true;bar.hidden=false;bar.value=0;msg.className='';msg.textContent='Enviando filmagens…';
   const x=new XMLHttpRequest();x.open('POST','/api/projects');x.setRequestHeader('X-Studio-CSRF',csrf);
   x.upload.onprogress=e=>{if(e.lengthComputable)bar.value=100*e.loaded/e.total};
   x.onload=async()=>{
-    $('autoCreate').disabled=$('upload').disabled=false;bar.hidden=true;
+    $('proCreate').disabled=$('autoCreate').disabled=$('upload').disabled=false;bar.hidden=true;
     if(x.status!==201){msg.className='error';msg.textContent='O envio falhou ('+x.status+'). Confira formatos, tamanho e espaço em disco.';return}
     const p=JSON.parse(x.responseText);
+    if(auto==='pro'){location.href='/project/'+p.id+'/pro';return}
     if(auto){try{await startAuto(p.id);location.href='/project/'+p.id;return}catch(e){msg.className='error';msg.textContent=e.message}}
     else{msg.textContent='Filmagens enviadas. Abra o projeto para criar quando quiser.'}
     f.reset();showFiles();refresh();
   };
-  x.onerror=()=>{$('autoCreate').disabled=$('upload').disabled=false;msg.className='error';msg.textContent='A conexão caiu durante o envio. Tente de novo.'};
+  x.onerror=()=>{$('proCreate').disabled=$('autoCreate').disabled=$('upload').disabled=false;msg.className='error';msg.textContent='A conexão caiu durante o envio. Tente de novo.'};
   x.send(data);
 }
+$('proCreate').addEventListener('click',()=>send('pro'));
 $('autoCreate').addEventListener('click',()=>send(true));
 $('form').addEventListener('submit',e=>{e.preventDefault();send(false)});
 refresh();setInterval(refresh,3000);
