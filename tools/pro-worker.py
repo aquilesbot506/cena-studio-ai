@@ -105,7 +105,7 @@ def main():
                 cmd = ["docker", "run", "--rm", "--init", "--name", container_name,
                        "--network", "cena-pro-editor-net", "--user", "1000:1000",
                        "--cap-drop", "ALL", "--security-opt", "no-new-privileges:true",
-                       "--cpus", "2", "--memory", "4g", "--pids-limit", "512", "--shm-size", "512m",
+                       "--cpus", "2", "--memory", "4g", "--memory-swap", "4g", "--pids-limit", "512", "--shm-size", "512m",
                        "--mount", "type=bind,source="+str(work)+",target=/work",
                        "--mount", "type=bind,source="+str(runner)+",target=/opt/pro-runner.py,readonly",
                        "--env", "ANTHROPIC_AUTH_TOKEN", "--env", "ANTHROPIC_MODEL",
@@ -114,7 +114,9 @@ def main():
                        "--env", "ANTHROPIC_DEFAULT_OPUS_MODEL="+model,
                        "--env", "ANTHROPIC_DEFAULT_HAIKU_MODEL="+model,
                        "--env", "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1",
-                       "cena-pro-editor:0.7.0-local", "python3", "/opt/pro-runner.py", "/work/input.zip",
+                       "--env", "HF_HUB_OFFLINE=1", "--env", "UV_OFFLINE=1",
+                       "--env", "OMP_NUM_THREADS=2", "--env", "OPENBLAS_NUM_THREADS=2",
+                       "cena-pro-editor:0.7.1-local", "python3", "/opt/pro-runner.py", "/work/input.zip",
                        "--work-root", "/work", "--headless", "--container-agent"]
             else:
                 cmd = [os.sys.executable, str(runner), str(bundle), "--work-root", str(work), "--headless"]
