@@ -1,0 +1,27 @@
+[Unit]
+Description=CENA Studio AI PRO - isolated Docker worker
+After=docker.service network-online.target
+Requires=docker.service
+RequiresMountsFor=/mnt/cena-arquivos
+
+[Service]
+Type=simple
+User=cena
+Group=cena
+SupplementaryGroups=docker
+WorkingDirectory=/home/cena/cena-studio-ai
+Environment=HOME=/home/cena
+Environment=PYTHONUNBUFFERED=1
+Environment=PATH=/usr/local/bin:/usr/bin:/bin
+ExecStartPre=/usr/bin/mountpoint -q /mnt/cena-arquivos
+ExecStartPre=/usr/bin/test -s /home/cena/.config/cena-studio/pro-worker.token
+ExecStartPre=/usr/bin/test -s /home/cena/.config/aiev/omniroute.key
+ExecStartPre=/bin/bash /home/cena/cena-studio-ai/deploy/connect-pro-network.sh
+ExecStart=/usr/bin/python3 /home/cena/cena-studio-ai/tools/pro-worker.py --docker --url http://127.0.0.1:13100 --token-file /home/cena/.config/cena-studio/pro-worker.token --omniroute-key-file /home/cena/.config/aiev/omniroute.key --work-root /mnt/cena-arquivos/cena-pro-worker --model antigravity/claude-sonnet-4-6
+Restart=on-failure
+RestartSec=15
+Nice=10
+UMask=0077
+
+[Install]
+WantedBy=multi-user.target
