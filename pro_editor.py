@@ -52,6 +52,7 @@ JOB_LOCK = threading.RLock()
 LEASE = 2 * 60 * 60
 MODELS = ("antigravity/claude-sonnet-4-6", "antigravity/claude-opus-4-6-thinking", "cena-studio-ai")
 STAGES = ("download","analysis","motion","sample","final","verify","upload")
+ERROR_MESSAGES = {"direction_invalid":"Direção editorial: JSON ou composição inválida após tentativas de reparo.","motion_invalid":"Motion: o HyperFrames não produziu uma animação válida após os reparos.","sample_invalid":"Amostra: arquivo inválido após tentativas de reparo.","final_invalid":"Final: vídeo não passou na validação de resolução, duração, codecs ou decodificação.","review_invalid":"Revisão: relatório JSON inválido após os reparos.","agent_failed":"O agente não concluiu a etapa. Consulte os logs do worker."}
 TOOLS = ("Read","Write","Edit","Glob","Grep","Bash")
 MESSAGES = {"download":"Recebendo filmagens","analysis":"Direção e análise visual","motion":"Composição HyperFrames","sample":"Amostra e revisão","final":"Montagem e finalização","verify":"Validação técnica","upload":"Entregando candidato"}
 
@@ -242,6 +243,8 @@ def register(app, root, pid_path, load, probe, csrf):
                 event=MESSAGES[stage]
             elif tool in TOOLS:
                 event="Ferramenta: "+tool
+            elif body.get("repair") in ERROR_MESSAGES:
+                event="Reparo automático: "+ERROR_MESSAGES[body["repair"]].split(":")[0]
             else:
                 return {"cancel":bool(job.get("cancel_requested"))}
             job["events"]=(job.get("events",[])+[{"time":time.time(),"message":event}])[-60:]
@@ -268,8 +271,10 @@ def register(app, root, pid_path, load, probe, csrf):
         p = pid_path(pid)
         with JOB_LOCK:
             job = active_job(p, ident)
-            # Do not store provider logs, paths, or potentially sensitive raw errors.
-            job.update(status="cancelled" if job.get("cancel_requested") else "error", error="" if job.get("cancel_requested") else "Worker não concluiu. Consulte o terminal do worker.")
+            # Only fixed allowlisted descriptions; never expose provider logs or secrets.
+            code=(request.get_json(silent=True) or {}).get("code")
+            message=ERROR_MESSAGES.get(code,"Worker não concluiu. Consulte o terminal do worker.") if isinstance(code,str) else "Worker não concluiu. Consulte o terminal do worker."
+            job.update(status="cancelled" if job.get("cancel_requested") else "error", error="" if job.get("cancel_requested") else message)
             write_job(p, job)
         return {"status": "error"}
 
