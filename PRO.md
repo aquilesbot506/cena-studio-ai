@@ -68,3 +68,14 @@ Abra um projeto real, baixe um ZIP pequeno, confirme os arquivos originais, impo
 ## Pendências
 
 Homologação da fila e do worker headless em ambiente real, ponte OmniRoute validada para tool calling, adaptação Linux e gate de CPU, revisão audiovisual automatizada e benchmark com Reel CENA de referência. A entrega atual não promete equivalência criativa com o Claude Desktop sem homologação.
+
+
+## Atualização consolidada 0.7.1 PRO Beta — servidor CENA
+
+No servidor já configurado como usuário cena, execute uma única vez:
+
+    cd ~/cena-studio-ai && git pull --ff-only && bash deploy/update-pro.sh
+
+Não envie novas tarefas enquanto o atualizador roda. Ele aguarda as filas existentes, constrói um runtime privado derivado da imagem local (GSAP, OCR e Whisper tiny), valida FFmpeg, HyperFrames e uma chamada ao agente, testa os endpoints com mídia simulada, salva metadados e a imagem anterior do dashboard, atualiza a aplicação e reinicia o worker de sistema. Mantém a porta 13100 e o Tailscale existente. Requer rede durante o build e acesso ao Docker e sudo já configurados. Não publique as imagens privadas. O backup de metadados não substitui backup integral das filmagens.
+
+O pipeline novo exige direction.json, uma composição HyperFrames renderizada com variação de quadros, amostra decodificável e candidato final H.264/AAC na resolução e duração do projeto, além de relatório técnico. Tracking, máscaras e sound design são decisões editoriais verificadas visualmente; o relatório de áudio e quadros escuros sinaliza problemas e não certifica estética. A amostra é enviada enquanto o agente finaliza. Revisões geram novas versões a partir dos originais. Eventos de ferramenta e marcos são exibidos no dashboard; não são logs completos nem previsão de tempo. O serviço roda no Ubuntu e não depende do Mac. Homologue uma edição real antes de uso comercial.
